@@ -864,6 +864,7 @@ function startTool(){
   document.getElementById('bkgInput').focus();
   document.getElementById('loginHint').classList.add('hidden');
   setMiniFlow(2);
+  loadStaffMaster().catch(e=>console.warn('社員マスターを読み込めませんでした', e));
   loadPoContacts().then(contacts=>refreshCardContacts(contacts)).catch(()=>{});
   loadWebApply().then(renderWebApply).catch(e=>{
     const s = document.getElementById('webApplyStatus');
@@ -873,8 +874,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.18',
-  date:        '2026-10-23',
+  version:     '1.19',
+  date:        '2026-10-29',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -896,22 +897,20 @@ const PO_EXCEL_URL     = 'https://leenear.sharepoint.com/:x:/s/leenearsite1/IQDd
 // S は削除済み — トークンは LEENAI.auth.token() で取得
 let _poContacts = null; // PO EXCEL.xlsxから読み込んだ船社別連絡先キャッシュ
 
-// メールアドレス → 担当者の日本語表記氏名（PO書類の担当者名欄はこの表記で統一する）
-const STAFF_NAME_MAP = {
-  'hn_ju@leenearcorp.com':       '朱 フナム',
-  'm_oba@leenearcorp.com':       '大場 未由',
-  'm_takeuchi@leenearcorp.com':  '竹内 雅将',
-  'sw_park@leenearcorp.com':     '朴 成旭',
-  'ja_lee@leenearcorp.com':      '李 ジュア',
-  'kx_zhan@leenearcorp.com':     'セン ガイキン',
-  'sw_lim@leenearcorp.com':      '林 成元',
-};
+// 社員マスター（SharePoint MASTER/master_staff.json）。ログイン後に startTool() で読み込む
+// PO書類の担当者名欄はマスターの name_ja（日本語表記氏名）で統一する
+let _staffMaster = [];
+
+function loadStaffMaster(){
+  return LEENAI.master.get('staff').then(items=>{ _staffMaster = items || []; });
+}
 
 function getStaffName(){
   const u = LEENAI.user;
   if(!u) return '';
   const email = (u.email || '').toLowerCase();
-  return STAFF_NAME_MAP[email] || u.name || (email ? email.split('@')[0] : '');
+  const staff = _staffMaster.find(s=>(s.email || '').toLowerCase() === email);
+  return (staff && staff.name_ja) || u.name || (email ? email.split('@')[0] : '');
 }
 
 // 認証は LEENAI_COMMON が担当。startTool() が onReady コールバック。
