@@ -680,6 +680,24 @@
       </div>
     </div>
 
+    <div class="card" id="card-HAPAG-KOBE" data-port="KOBE" data-carrier="hapag-lloyd hapag lloyd hld" data-carrier-key="HAPAG-LLOYD">
+      <div class="card-header">
+        <div class="carrier-icon" style="background:#3a2a14;color:#f0a35b;">HL</div>
+        <div><div class="carrier-name" style="font-size:15.4px;">HAPAG-LLOYD</div><div class="carrier-sub">神戸港</div></div>
+        <span class="method-badge method-fax">📠 FAX</span>
+      </div>
+      <div class="card-body">
+        <div class="card-row"><div class="card-key">FAX先</div><div class="card-val">三菱倉庫 神戸支店（RC WX）</div></div>
+        <div class="card-row"><div class="card-key">FAX No.</div><div class="card-val"><strong style="color:var(--text)">078-857-0562</strong></div></div>
+        <div class="card-row"><div class="card-key">フォーム</div><div class="card-val">HAPAG KOBE PO.pdf（Hapag-Lloyd専用フォーム）</div></div>
+        <div class="card-row"><div class="card-key">自動入力</div><div class="card-val">PICK UP予定日・BOOKING NO.・本船名・Voy no.・仕向地・担当者名・貨物・40HQ本数・備考</div></div>
+        <div class="card-row"><div class="card-key">特記</div><div class="card-val"><span class="tag-warn">FAX返信あり</span> PICK UP場所はFAXで返信。翌日PICK UP分で16:00以降の連絡はFAX後に電話（TEL: 078-857-3492）</div></div>
+      </div>
+      <div class="card-footer">
+        <a class="btn btn-fax" href="https://leenear.sharepoint.com/:f:/s/leenearsite1/IgBLqkegH9FeTI894XAa18rsAZtWttu3E2F8c0YPXIF-MZ0?e=uvobKL" target="_blank">📥 PDFフォーム</a>
+      </div>
+    </div>
+
     <!-- ═══ TOKYO ═══ -->
     <div class="card" id="card-KMTC-TOKYO" data-port="TOKYO" data-carrier="kmtc" data-carrier-key="KMTC">
       <div class="card-header">
@@ -874,8 +892,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.19',
-  date:        '2026-10-29',
+  version:     '1.20',
+  date:        '2026-11-09',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -955,6 +973,8 @@ function encodeSharingUrl(url){
 
 // 港フォルダ内を船社キーで検索し、該当ファイル一覧を返す
 // files: マッチしたファイル一覧 / allNames: フォルダ内の全ファイル名（0件時のデバッグ表示用）
+// フォームのファイル名が船社キーと異なる略称の場合の別名（例：神戸の「HAPAG KOBE PO.pdf」→ HAPAG-LLOYD）
+const FORM_FILE_ALIASES = { 'HAPAGLLOYD': ['HAPAG'] };
 async function findCarrierFiles(portFolderUrl, carrierKey){
   const shareId    = encodeSharingUrl(portFolderUrl);
   const folderItem = await graphGet(`shares/${shareId}/driveItem`);
@@ -962,8 +982,9 @@ async function findCarrierFiles(portFolderUrl, carrierKey){
   const itemId     = folderItem.id;
   const children   = await graphGet(`drives/${driveId}/items/${itemId}/children?$select=id,name,webUrl`);
   const key = carrierKey.toUpperCase().replace(/[\s_-]/g,'');
+  const keys = [key, ...(FORM_FILE_ALIASES[key] || [])];
   const all = children.value||[];
-  const files = all.filter(f => f.name.toUpperCase().replace(/[\s_-]/g,'').includes(key))
+  const files = all.filter(f => { const n = f.name.toUpperCase().replace(/[\s_-]/g,''); return keys.some(k => n.includes(k)); })
     .map(f => ({ id:f.id, name:f.name, webUrl:f.webUrl, driveId }));
   return { files, allNames: all.map(f => f.name), folderName: folderItem.name };
 }
@@ -1325,6 +1346,57 @@ async function fillSinokorKobePdf(bytes, ctx){
   return pdfDoc.save();
 }
 
+// HAPAG-LLOYD神戸フォーム（三菱倉庫 神戸支店宛「輸出空コンテナー ピックアップ オーダー」）への自動入力
+// 座標は sample/KOBE/HAPAG KOBE PO.pdf（スキャン原稿＋過去実績の記入済）から表の罫線位置を解析して算出。
+// SharePointのテンプレートには荷送主・海貨業者・TEL/FAX・陸運業者・バン詰場所・荷姿が記入済みのため、それらは触らない。
+// 可変欄はテンプレートに旧データや「～」「40HQ X」が残っていても重ならないよう、罫線の内側を白塗りしてから描き直す
+async function fillHapagKobePdf(bytes, ctx){
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const pdfDoc = await PDFDocument.load(bytes);
+  const page = pdfDoc.getPages()[0];
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const draw = (text, x, y, size=13) => {
+    if(!text) return;
+    try {
+      const safe = String(text).replace(/[^\x00-\xFF]/g, '?');
+      page.drawText(safe, { x, y, size, font, color: rgb(0,0,0.6) });
+    } catch(e) {
+      console.warn('PDF記入をスキップ:', text, e.message);
+    }
+  };
+  // 罫線（上下・左右）の内側を白塗り
+  const clear = (x0, y0, x1, y1) => page.drawRectangle({ x: x0+2, y: y0+2, width: x1-x0-4, height: y1-y0-4, color: rgb(1,1,1) });
+  const COL_X = 176, ROW_R = 511, VOY_LABEL_X = 391, VOY_X = 441.5, REMARK_R = 441;
+  const pickup = ctx.pickupDate ? ctx.pickupDate.replace(/-/g,'/').replace(/\/0/g,'/') : '';
+  clear(COL_X, 676.9, ROW_R, 708.9); draw(pickup ? `${pickup}  ~` : '', 190, 687.5);        // PICK UP 予定日
+  clear(COL_X, 641.9, ROW_R, 676.9); draw(ctx.bkgNo, 190, 652.2);                           // BOOKING NO.
+  clear(COL_X, 609.9, VOY_LABEL_X, 641.9); draw(ctx.vslName, 190, 619.2, ctx.vslName && ctx.vslName.length > 24 ? 11 : 13); // 本船名
+  clear(VOY_X, 609.9, ROW_R, 641.9); draw(ctx.voyNo, 448, 619.2);                           // Voy no.
+  clear(COL_X, 578.9, ROW_R, 609.9); draw(ctx.pod, 190, 588.1);                             // 仕向地
+  // 担当者名
+  if(ctx.staffName){
+    clear(COL_X, 484.4, ROW_R, 515.9);
+    await drawJpText(pdfDoc, page, ctx.staffName, 190, 494.3, 13);
+  }
+  // 貨物（英語表記のみ。「WASTE PAPER(古紙)」→「WASTE PAPER」）
+  clear(COL_X, 326.4, ROW_R, 358.4);
+  draw((ctx.itemName || 'WASTE PAPER(古紙)').replace(/\(.*\)$/,'').trim(), 190, 336.7);
+  // コンテナーサイズ タイプ／本数（テンプレートの「40HQ X」の表記に合わせる）
+  if(ctx.containerQty){
+    clear(COL_X, 242.4, ROW_R, 294.9);
+    await drawJpText(pdfDoc, page, `40HQ × ${ctx.containerQty}本`, 190, 263, 13);
+  }
+  // 備考欄（右側の海貨確認・船社確認欄を除く、改行区切りで最大2行）
+  if(ctx.memo){
+    const lines = String(ctx.memo).split('\n').slice(0, 2);
+    const MEMO_LINE_Y = lines.length > 1 ? [225, 207] : [216];
+    for(let i=0; i<lines.length; i++){
+      if(lines[i]) await drawJpText(pdfDoc, page, lines[i], 190, MEMO_LINE_Y[i], 11, [0,0,0.6], 0, REMARK_R - 195);
+    }
+  }
+  return pdfDoc.save();
+}
+
 // KMTC東京フォーム（東海運専用フォーム）への自動入力
 // このPDFはFAXスキャン原稿でページ回転270度（mediabox 595.44×842.4のportraitをdisplayでlandscape 842.4×595.44として表示）。
 // 座標は sample/TOKYO/KMTC TOKYO.pdf（実データ入り、水色文字の記入例）の各項目位置を解析して算出。
@@ -1458,6 +1530,7 @@ const PDF_FILLERS = {
   'KOBE_COSCO': fillCncKobePdf, // 上組PC-18向け、CNC神戸と同一様式（sample/KOBE/COSCO KOBE.pdfで座標一致を確認済み）
   'KOBE_KMTC': fillKmtcKobePdf,
   'KOBE_SINOKOR': fillSinokorKobePdf,
+  'KOBE_HAPAG-LLOYD': fillHapagKobePdf,
   'OSAKA_HEUNG-A': fillTatsumiOsakaPdf,
   'OSAKA_KMTC': fillTatsumiOsakaPdf,
   'OSAKA_SINOKOR': fillTatsumiOsakaPdf,
@@ -2785,13 +2858,15 @@ async function searchBkg(){
           const isKmtcTokyo     = matchedPort === 'TOKYO' && matchedKey === 'KMTC';
           const isCncKobeGroup  = matchedPort === 'KOBE' && (matchedKey === 'CNC' || matchedKey === 'HEUNG-A' || matchedKey === 'COSCO');
           const isHapagTokyo    = matchedPort === 'TOKYO' && matchedKey === 'HAPAG-LLOYD';
-          if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo) return '';
+          const isHapagKobe     = matchedPort === 'KOBE' && matchedKey === 'HAPAG-LLOYD';
+          if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo && !isHapagKobe) return '';
           const note = isYangmingTokyo ? 'フォーム右側余白に印字されます。最大6行、改行で行分け'
             : isKmtcTokyo ? 'フォーム右列の空白欄（CK LINEの下）に印字されます。最大8行、改行で行分け'
             : isCncKobeGroup ? '「その他指定事項（危険品、オーバーディメンション等）」欄に印字されます。最大2行、改行で行分け'
             : isHapagTokyo ? 'Excelの「リマーク」欄に入力されます。1行（改行はスペースでつなぎます）'
+            : isHapagKobe ? '「備考」欄に印字されます。最大2行、改行で行分け'
             : '「要望事項」欄に印字されます。1行のみ';
-          const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : isCncKobeGroup ? 2 : 1;
+          const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : (isCncKobeGroup || isHapagKobe) ? 2 : 1;
           return `<label style="display:block;margin-top:10px;">メモ（${note}）
           <textarea id="editMemo" rows="${rows}" style="width:100%;resize:vertical;" placeholder="例：特殊コンテナにつき当日ピック希望" oninput="updateBkgField('memo', this.value)">${escapeXmlText(lastBkgContext.memo || '')}</textarea>
         </label>`;
