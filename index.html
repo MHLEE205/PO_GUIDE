@@ -377,6 +377,7 @@
       <button class="port-tab" onclick="filterAllPort('KOBE',this)">神戸</button>
       <button class="port-tab" onclick="filterAllPort('TOKYO',this)">東京</button>
       <button class="port-tab" onclick="filterAllPort('YOKOHAMA',this)">横浜</button>
+      <button class="port-tab" onclick="filterAllPort('NAHA',this)">沖縄</button>
     </div>
     <input class="search-input" type="text" id="searchInput" placeholder="船社名で検索…" oninput="filterAllSearch()">
     <button class="btn btn-secondary" id="clearMatchBtn" onclick="clearMatch()" style="display:none;">✕ ハイライト解除</button>
@@ -892,8 +893,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.20',
-  date:        '2026-11-09',
+  version:     '1.21',
+  date:        '2026-12-08',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -2958,6 +2959,8 @@ function portFromPol(polName){
   // 横浜：未対応の港として扱うと港を問わず他港のカードにマッチしてしまうため、港として判定する
   // （横浜のメール/FAXカードを追加する場合は data-port="YOKOHAMA" を設定する）
   if(p.includes('YOKOHAMA') || p.includes('横浜')) return 'YOKOHAMA';
+  // 沖縄（那覇）：WEB申請のみ。PO_WEB EXCEL.xlsx の港名は "NAHA"
+  if(p.includes('NAHA') || p.includes('那覇') || p.includes('沖縄') || p.includes('OKINAWA')) return 'NAHA';
   return null;
 }
 
@@ -3090,7 +3093,7 @@ function applyFilters(){
 // 既存処理のセレクタ（.port-tab / #cardsGrid .card / .card[data-carrier-key]）に掛からないよう、専用のクラス・ID・data属性を使う
 // ════════════════════════════════════════════
 const WEB_APPLY_EXCEL_URL = 'https://leenear.sharepoint.com/:x:/s/leenearsite1/IQANO-FY5mFlRoyAuXDVneB5AWCHMrX0bBd7b3TqmyLHPX0?e=UzC7bc'; // PO_WEB EXCEL.xlsx のSharePoint共有リンク
-const WEB_PORT_LABEL = { TOKYO:'東京港', YOKOHAMA:'横浜港', OSAKA:'大阪港', KOBE:'神戸港' };
+const WEB_PORT_LABEL = { TOKYO:'東京港', YOKOHAMA:'横浜港', OSAKA:'大阪港', KOBE:'神戸港', NAHA:'沖縄港' };
 // COMPASSの船社名がExcelの表記と大きく異なる場合の別名（スペース・ハイフンの有無は自動で吸収する）
 const WEB_CARRIER_ALIASES = { 'ONE':['OCEAN NETWORK EXPRESS'], 'CNC':['CMA CGM'] };
 let _webApply = null; // { rows:[...], yard:[...] }
