@@ -364,6 +364,7 @@
     <a class="btn btn-primary" href="https://leenear.sharepoint.com/:f:/s/leenearsite1/IgCsfpKlXgj_SIHdzW02dUwSAVgYcNl9vUyXER4M2QCZxGg?e=3IwAhX" target="_blank">📁 OSAKA フォルダ</a>
     <a class="btn btn-primary" href="https://leenear.sharepoint.com/:f:/s/leenearsite1/IgBLqkegH9FeTI894XAa18rsAZtWttu3E2F8c0YPXIF-MZ0?e=uvobKL" target="_blank">📁 KOBE フォルダ</a>
     <a class="btn btn-primary" href="https://leenear.sharepoint.com/:f:/s/leenearsite1/IgB8cz52SBTWQobOuxufNfIMAU0ho7apVMwmnGzHt9eU624?e=IVVUF7" target="_blank">📁 TOKYO フォルダ</a>
+    <button class="btn btn-primary" type="button" onclick="openPortFolder('NAHA')">📁 NAHA フォルダ</button>
     <a class="btn btn-secondary" href="https://leenear.sharepoint.com/:x:/s/leenearsite1/IQDdu5bGWXY4TKbAM39456BPAdxzQ8J4jFlgJ4f4qVGh3tQ?e=r376yy" target="_blank" rel="noopener" onclick="return confirmOpenExcel('PO EXCEL.xlsx')">📊 PO EXCEL.xlsx</a>
     <a class="btn btn-secondary" href="https://leenear.sharepoint.com/:x:/s/leenearsite1/IQANO-FY5mFlRoyAuXDVneB5AWCHMrX0bBd7b3TqmyLHPX0?e=UzC7bc" target="_blank" rel="noopener" onclick="return confirmOpenExcel('PO_WEB EXCEL.xlsx')">📊 PO_WEB EXCEL.xlsx</a>
   </div>
@@ -754,6 +755,25 @@
       </div>
     </div>
 
+    <!-- ═══ NAHA（沖縄） ═══ -->
+    <div class="card" id="card-CNC-NAHA" data-port="NAHA" data-carrier="cnc cma cgm" data-carrier-key="CNC">
+      <div class="card-header">
+        <div class="carrier-icon" style="background:#1a2a3a;color:#93c5fd;">CNC</div>
+        <div><div class="carrier-name">CNC / CMA CGM</div><div class="carrier-sub">沖縄港</div></div>
+        <span class="method-badge method-mail">📧 メール</span>
+      </div>
+      <div class="card-body">
+        <div class="card-row"><div class="card-key">宛先</div><div class="card-val">琉球物流 Naha Outbound</div></div>
+        <div class="card-row"><div class="card-key">メール</div><div class="card-val"><a href="mailto:">（ログイン後にPO EXCEL.xlsxから表示）</a></div></div>
+        <div class="card-row"><div class="card-key">件名</div><div class="card-val"><code>空バンPICKのお願い (BKG#xxx CUT M/DAM) NAHA - 仕向地</code></div></div>
+        <div class="card-row"><div class="card-key">添付</div><div class="card-val">CMA CGM Group Booking Data BKG#xxx.xlsx（NAHAフォルダのExcelを自動入力）</div></div>
+        <div class="card-row"><div class="card-key">自動入力</div><div class="card-val">本船名・航海番号・ETD・本数・BOOKING NO.・品名・仕向地・Remark・引取予定日</div></div>
+      </div>
+      <div class="card-footer">
+        <button class="btn btn-mail" type="button" onclick="openPortFolder('NAHA')">📥 Excelフォーム</button>
+      </div>
+    </div>
+
   </div><!-- /cards-grid -->
 
   <!-- WEB申請カード（PO_WEB EXCEL.xlsx から生成。上の船社カード・P/O自動作成とは独立） -->
@@ -893,7 +913,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.21',
+  version:     '1.22',
   date:        '2026-12-08',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -911,6 +931,9 @@ const GRAPH_API = 'https://graph.microsoft.com/v1.0';
 const OSAKA_FOLDER_URL = 'https://leenear.sharepoint.com/:f:/s/leenearsite1/IgCsfpKlXgj_SIHdzW02dUwSAVgYcNl9vUyXER4M2QCZxGg?e=3IwAhX';
 const KOBE_FOLDER_URL  = 'https://leenear.sharepoint.com/:f:/s/leenearsite1/IgBLqkegH9FeTI894XAa18rsAZtWttu3E2F8c0YPXIF-MZ0?e=uvobKL';
 const TOKYO_FOLDER_URL = 'https://leenear.sharepoint.com/:f:/s/leenearsite1/IgB8cz52SBTWQobOuxufNfIMAU0ho7apVMwmnGzHt9eU624?e=IVVUF7';
+// NAHA（沖縄）フォルダの共有リンク。未設定の場合はTOKYOフォルダと同じ親フォルダ内の「NAHA」フォルダを自動で探す
+const NAHA_FOLDER_URL  = '';
+const PORT_FOLDER_URLS = { OSAKA: OSAKA_FOLDER_URL, KOBE: KOBE_FOLDER_URL, TOKYO: TOKYO_FOLDER_URL, NAHA: NAHA_FOLDER_URL };
 const PO_EXCEL_URL     = 'https://leenear.sharepoint.com/:x:/s/leenearsite1/IQDdu5bGWXY4TKbAM39456BPAdxzQ8J4jFlgJ4f4qVGh3tQ?e=P27WZK';
 
 // S は削除済み — トークンは LEENAI.auth.token() で取得
@@ -975,10 +998,47 @@ function encodeSharingUrl(url){
 // 港フォルダ内を船社キーで検索し、該当ファイル一覧を返す
 // files: マッチしたファイル一覧 / allNames: フォルダ内の全ファイル名（0件時のデバッグ表示用）
 // フォームのファイル名が船社キーと異なる略称の場合の別名（例：神戸の「HAPAG KOBE PO.pdf」→ HAPAG-LLOYD）
-const FORM_FILE_ALIASES = { 'HAPAGLLOYD': ['HAPAG'] };
-async function findCarrierFiles(portFolderUrl, carrierKey){
-  const shareId    = encodeSharingUrl(portFolderUrl);
-  const folderItem = await graphGet(`shares/${shareId}/driveItem`);
+// NAHAのCNCは「CMA CGM Group Booking Data BKG#xxx.xlsx」というファイル名
+const FORM_FILE_ALIASES = { 'HAPAGLLOYD': ['HAPAG'], 'CNC': ['CMACGMGROUPBOOKINGDATA'] };
+
+// 港フォルダのdriveItemを取得。共有リンク未設定の港（NAHA）はTOKYOフォルダの親フォルダ内から同名フォルダを探す
+const _portFolderCache = {};
+async function getPortFolderItem(port){
+  if(_portFolderCache[port]) return _portFolderCache[port];
+  const url = PORT_FOLDER_URLS[port];
+  let item;
+  if(url){
+    item = await graphGet(`shares/${encodeSharingUrl(url)}/driveItem`);
+  } else if(port in PORT_FOLDER_URLS){
+    const base = await graphGet(`shares/${encodeSharingUrl(TOKYO_FOLDER_URL)}/driveItem`);
+    const driveId = base.parentReference.driveId;
+    const siblings = await graphGet(`drives/${driveId}/items/${base.parentReference.id}/children?$select=id,name,webUrl,folder,parentReference`);
+    item = (siblings.value||[]).find(f => f.folder && f.name.trim().toUpperCase() === port);
+    if(!item) throw new Error(`「${port}」フォルダが見つかりませんでした（TOKYOフォルダと同じ場所に「${port}」フォルダを作成してください）`);
+    item.parentReference = { ...(item.parentReference||{}), driveId };
+  } else {
+    return null;
+  }
+  return (_portFolderCache[port] = item);
+}
+
+// 港フォルダをSharePointで開く（共有リンク未設定の港用。ポップアップブロック回避のため先に空タブを開く）
+async function openPortFolder(port){
+  const url = PORT_FOLDER_URLS[port];
+  if(url){ window.open(url, '_blank'); return; }
+  const win = window.open('', '_blank');
+  try {
+    const item = await getPortFolderItem(port);
+    if(win) win.location.href = item.webUrl; else window.open(item.webUrl, '_blank');
+  } catch(e) {
+    if(win) win.close();
+    alert(`${port}フォルダを開けませんでした（ログインが必要です）: ${e.message}`);
+  }
+}
+
+async function findCarrierFiles(port, carrierKey){
+  const folderItem = await getPortFolderItem(port);
+  if(!folderItem) throw new Error('この港には自動取得用フォルダが設定されていません');
   const driveId    = folderItem.parentReference.driveId;
   const itemId     = folderItem.id;
   const children   = await graphGet(`drives/${driveId}/items/${itemId}/children?$select=id,name,webUrl`);
@@ -1143,11 +1203,11 @@ function updatePickupDate(value){
 // BKG検索結果からフォームを自動取得
 async function autoFetchForm(port, carrierKey){
   const resultEl = document.getElementById('autoFetchResult');
-  const folderUrl = port === 'OSAKA' ? OSAKA_FOLDER_URL : port === 'KOBE' ? KOBE_FOLDER_URL : port === 'TOKYO' ? TOKYO_FOLDER_URL : null;
-  if(!folderUrl){ resultEl.innerHTML = '<div class="error-box">この港には自動取得用フォルダが設定されていません。</div>'; return; }
+  const hasFolder = port in PORT_FOLDER_URLS;
+  if(!hasFolder){ resultEl.innerHTML = '<div class="error-box">この港には自動取得用フォルダが設定されていません。</div>'; return; }
   resultEl.innerHTML = '<div class="loading-box"><div class="spinner"></div>SharePointでフォームを検索中...</div>';
   try {
-    const { files, allNames, folderName } = await findCarrierFiles(folderUrl, carrierKey);
+    const { files, allNames, folderName } = await findCarrierFiles(port, carrierKey);
     _foundFormFiles = files;
     if(files.length === 0){
       const listHtml = allNames.length
@@ -1637,6 +1697,34 @@ async function fillHapagTokyoXlsx(bytes, ctx){
   return zip.generateAsync({ type:'arraybuffer', compression:'DEFLATE', compressionOptions:{ level:6 } });
 }
 
+// NAHA CNC（琉球物流 Naha Outbound宛）「CMA CGM Group Booking Data」（EX1 BKG Dataシート）への自動入力
+// 対象セルは sample/NAHA の送信実績メール添付（BKG#AMP0576914）のxl/worksheets/sheet1.xmlを直接解析して特定。
+// B1(船社:CNC)・B4(40HQ)・D4(Shipper)・E4(Forwarder)・G4(NAHA)はテンプレートの記入値をそのまま使用
+async function fillCncNahaXlsx(bytes, ctx){
+  const zip = await JSZip.loadAsync(bytes);
+  const sheetPath = 'xl/worksheets/sheet1.xml'; // =「EX1 BKG Data」シート（workbook.xmlのrId1）
+  let xml = await zip.file(sheetPath).async('string');
+  const etd = ctx.etd ? ctx.etd.replace(/-/g,'/') : '';
+  xml = xlsxSetOrAddCell(xml, 'C1', `Vessel:    ${ctx.vslName || ''} \n${ctx.voyNo || ''}`); // 本船名＋航海番号（2行）
+  xml = xlsxSetOrAddCell(xml, 'E1', `ETD: ${etd}`);
+  if(ctx.containerQty) xml = xlsxSetOrAddNumberCell(xml, 'A4', Number(ctx.containerQty)); // 本数
+  xml = xlsxSetOrAddCell(xml, 'C4', ctx.bkgNo || '');                                     // Booking Reference
+  xml = xlsxSetOrAddCell(xml, 'F4', cncNahaItemName(ctx.itemName));                       // Description
+  xml = xlsxSetOrAddCell(xml, 'H4', cncNahaDestination(ctx.pod));                         // Destination
+  xml = xlsxSetOrAddCell(xml, 'I4', String(ctx.memo || '').split('\n').map(s=>s.trim()).filter(Boolean).join(' ')); // Remark
+  if(ctx.pickupDate) xml = xlsxSetOrAddNumberCell(xml, 'J4', toExcelSerial(ctx.pickupDate)); // 引取予定日
+  zip.file(sheetPath, xml);
+  return zip.generateAsync({ type:'arraybuffer', compression:'DEFLATE', compressionOptions:{ level:6 } });
+}
+// 品名「WASTE PAPER(古紙)」→「WASTE PAPER」（英語表記のみ）
+function cncNahaItemName(itemName){
+  return String(itemName || 'WASTE PAPER(古紙)').replace(/[(（][^)）]*[)）]\s*$/,'').trim();
+}
+// 仕向地「JAKARTA, INDONESIA」→「JAKARTA」（自動付加の国名・T/S表記を外す）
+function cncNahaDestination(pod){
+  return String(pod || '').split(/[,(（]/)[0].trim();
+}
+
 // YANGMING大阪フォームの「Sheet1」タブ（本船名→搬出先／搬入先の対応マスタ、A1:D12）を解析
 // 新しい本船名が追加された場合はこのシートに1行追加するだけで自動反映される
 async function parseYangmingTerminalTable(zip){
@@ -1796,6 +1884,11 @@ const XLSX_FILLERS = {
   'TOKYO_HAPAG-LLOYD':{ filler: fillHapagTokyoXlsx,     defKey: 'TOKYO_HAPAGLLOYD',    mailTo: 'nittsu-tyooffdock-hldpick@nipponexpress.com',
     greeting: ['日本通運㈱京浜港ターミナル支店', '東京事業所 東京港運チーム', 'ご担当者様'],
     subject: ctx => `[HLD ピックアップオーダー BKG NO.${ctx.bkgNo}] ${ctx.vslName || ''} ${ctx.voyNo || ''} ${mdDow(ctx.pickupDate)}~ PICK UP 希望`.replace(/\s+/g,' ') },
+  // NAHA CNC：宛先・CCはPO EXCEL.xlsx（PORT=NAHA / 船社=CNC）から取得。本文・件名・添付名は送信実績メールの書式
+  'NAHA_CNC':        { filler: fillCncNahaXlsx,         defKey: 'NAHA_CNC',          mailTo: '',
+    subject: ctx => `空バンPICKのお願い   (BKG#${ctx.bkgNo}  CUT ${ctx.cyCut ? mdParts(ctx.cyCut).month + '/' + mdParts(ctx.cyCut).day : ''}AM) NAHA - ${cncNahaDestination(ctx.pod)}`,
+    filename: ctx => `CMA CGM Group Booking Data  BKG#${ctx.bkgNo}.xlsx`,
+    body: ctx => `Ryukyu Logistics Co., Ltd.\nNaha Outbound\n島袋様\n\nいつもお世話になっております。\n早速ですが、新規バンピック依頼致します。\n「CMA CGM Group Booking Data」を添付にてご送付いたします。\nBKG#${ctx.bkgNo}　 (40HQ X ${ctx.containerQty || ''}本)\n\n*減数予定はありません。\n\n\n何卒よろしくお願い申し上げます。\n\n\n${buildMailSignature()}` },
 };
 
 // PO EXCEL.xlsx の列インデックス変換（A→0, B→1, ...）
@@ -2461,12 +2554,12 @@ function printPdfBytes(bytes){
 
 // 「フォームを自動取得」を経由せず、1クリックでSharePoint検索→自動入力→ダウンロード（またはメール準備）まで行う
 async function autoFillDirect(port, carrierKey, btnEl){
-  const folderUrl = port === 'OSAKA' ? OSAKA_FOLDER_URL : port === 'KOBE' ? KOBE_FOLDER_URL : port === 'TOKYO' ? TOKYO_FOLDER_URL : null;
-  if(!folderUrl || !lastBkgContext){ alert('先にBKG検索を行ってください。'); return; }
+  const hasFolder = port in PORT_FOLDER_URLS;
+  if(!hasFolder || !lastBkgContext){ alert('先にBKG検索を行ってください。'); return; }
   const origLabel = btnEl.innerHTML;
   btnEl.disabled = true; btnEl.textContent = '⏳ 検索中...';
   try {
-    const { files, allNames, folderName } = await findCarrierFiles(folderUrl, carrierKey);
+    const { files, allNames, folderName } = await findCarrierFiles(port, carrierKey);
     _foundFormFiles = files;
     if(files.length === 0){
       const listMsg = allNames.length
@@ -2520,7 +2613,7 @@ function withDefaultCc(extraCc){
     seen.add(a.toLowerCase());
     list.push(a);
   };
-  if(extraCc) extraCc.split(',').forEach(add);
+  if(extraCc) extraCc.split(/[,;\s]+/).forEach(add); // PO EXCELのCC欄は「,」「;」改行のいずれの区切りでも複数指定可
   add(DEFAULT_CC);
   return list.join(', ');
 }
@@ -2539,13 +2632,15 @@ async function prepareXlsxMail(fileIndex, def, btnEl){
     const filled = await def.filler(bytes, lastBkgContext);
     const extra  = def.extraFile ? await def.extraFile(bytes, lastBkgContext) : null;
     const contact = def.defKey ? ((_poContacts||{})[def.defKey]||{}) : {};
+    const mailTo  = contact.to || def.mailTo || '';
+    if(!mailTo){ alert(`宛先メールアドレスが未設定です。PO EXCEL.xlsx に「${def.defKey.replace('_',' / ')}」の行（宛先1）を入力してください。`); return; }
     _pendingMail = {
-      to: contact.to || def.mailTo || '',
+      to: mailTo,
       cc: withDefaultCc(contact.cc),
       subject: def.subject ? def.subject(lastBkgContext) : `${def.subjectPrefix} ${lastBkgContext.bkgNo}`,
-      body: `${def.greeting ? def.greeting.join('\n') + '\n\n' : ''}お世話になっております。\n\nBOOKING# ${lastBkgContext.bkgNo}\nピックアップ希望日: ${lastBkgContext.pickupDate || '未定'}\n\nピックアップオーダーを添付にてお送りいたします。\nよろしくお願いいたします。\n\n\n${buildMailSignature()}`,
+      body: def.body ? def.body(lastBkgContext) : `${def.greeting ? def.greeting.join('\n') + '\n\n' : ''}お世話になっております。\n\nBOOKING# ${lastBkgContext.bkgNo}\nピックアップ希望日: ${lastBkgContext.pickupDate || '未定'}\n\nピックアップオーダーを添付にてお送りいたします。\nよろしくお願いいたします。\n\n\n${buildMailSignature()}`,
       bytes: filled,
-      filename: `PO(${lastBkgContext.bkgNo}).xlsx`,
+      filename: def.filename ? def.filename(lastBkgContext) : `PO(${lastBkgContext.bkgNo}).xlsx`,
       extra
     };
     showMailPreview();
@@ -2675,7 +2770,7 @@ async function createMailDraft(to, cc, subject, bodyText, attachmentBytes, attac
     body: JSON.stringify({
       subject,
       body: { contentType:'HTML', content: htmlBody },
-      toRecipients: [{ emailAddress: { address: to } }],
+      toRecipients: String(to||'').split(/[,;\s]+/).filter(Boolean).map(a=>({ emailAddress: { address: a } })),
       ccRecipients: cc ? cc.split(',').map(a=>a.trim()).filter(Boolean).map(a=>({emailAddress:{address:a}})) : [],
       attachments: [{
         '@odata.type': '#microsoft.graph.fileAttachment',
@@ -2791,6 +2886,7 @@ async function searchBkg(){
         pod:          podName,
         pickupDate:   pickupDate,
         cyCut:        bkg.cr49f_cy_cut ? bkg.cr49f_cy_cut.substring(0,10) : null,
+        etd:          bkg.cr49f_etd ? bkg.cr49f_etd.substring(0,10) : '', // NAHA CNCフォームのETD欄
         containerQty: containerQty !== '' ? String(containerQty) : '',
         port:         matchedPort,
         carrierKey:   matchedKey,
@@ -2831,6 +2927,12 @@ async function searchBkg(){
             </select>
           </label>
         </div>
+        ${matchedPort === 'NAHA' && matchedKey === 'CNC' ? `
+        <div class="edit-grid" style="margin-top:10px;">
+          <label>ETD
+            <input type="date" id="editEtd" value="${lastBkgContext.etd}" onchange="updateBkgField('etd', this.value)">
+          </label>
+        </div>` : ''}
         ${matchedPort === 'TOKYO' && (matchedKey === 'YANGMING' || matchedKey === 'HAPAG-LLOYD') ? `
         <div class="edit-grid" style="margin-top:10px;">
           <label>${matchedKey === 'HAPAG-LLOYD' ? '荷揚げ港（T/Sの場合は積替港）' : '陸揚港（T/S）'}
@@ -2860,12 +2962,14 @@ async function searchBkg(){
           const isCncKobeGroup  = matchedPort === 'KOBE' && (matchedKey === 'CNC' || matchedKey === 'HEUNG-A' || matchedKey === 'COSCO');
           const isHapagTokyo    = matchedPort === 'TOKYO' && matchedKey === 'HAPAG-LLOYD';
           const isHapagKobe     = matchedPort === 'KOBE' && matchedKey === 'HAPAG-LLOYD';
-          if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo && !isHapagKobe) return '';
+          const isCncNaha       = matchedPort === 'NAHA' && matchedKey === 'CNC';
+          if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo && !isHapagKobe && !isCncNaha) return '';
           const note = isYangmingTokyo ? 'フォーム右側余白に印字されます。最大6行、改行で行分け'
             : isKmtcTokyo ? 'フォーム右列の空白欄（CK LINEの下）に印字されます。最大8行、改行で行分け'
             : isCncKobeGroup ? '「その他指定事項（危険品、オーバーディメンション等）」欄に印字されます。最大2行、改行で行分け'
             : isHapagTokyo ? 'Excelの「リマーク」欄に入力されます。1行（改行はスペースでつなぎます）'
             : isHapagKobe ? '「備考」欄に印字されます。最大2行、改行で行分け'
+            : isCncNaha ? 'Excelの「Remark」欄に入力されます。経由港など（例：(via QINGDAO, CHINA)）'
             : '「要望事項」欄に印字されます。1行のみ';
           const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : (isCncKobeGroup || isHapagKobe) ? 2 : 1;
           return `<label style="display:block;margin-top:10px;">メモ（${note}）
