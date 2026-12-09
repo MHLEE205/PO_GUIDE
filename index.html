@@ -913,8 +913,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.22',
-  date:        '2026-12-08',
+  version:     '1.23',
+  date:        '2026-12-09',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -981,11 +981,23 @@ async function dvGet(path){
   return res.json();
 }
 
+// Graph APIの一時的な制限（429 throttled / 503 / 504）はRetry-Afterに従って待って再試行する
+// （ログイン直後に社員マスター・PO EXCEL・PO_WEB EXCELを同時に読むため、429が返ることがある）
+async function graphFetch(url, opts={}, retries=4){
+  for(let i=0;;i++){
+    const res = await fetch(url, opts);
+    if(![429,503,504].includes(res.status) || i >= retries) return res;
+    const ra = parseFloat(res.headers.get('Retry-After'));
+    const waitMs = Math.min(Number.isFinite(ra) ? ra*1000 : 1000*2**i, 15000);
+    await new Promise(r => setTimeout(r, waitMs));
+  }
+}
+
 async function graphGet(path){
   const token = await LEENAI.auth.token('graph');
   if(!token) throw new Error('SharePointアクセスにはGraphログインが必要です');
   const url = path.startsWith('http') ? path : GRAPH_API + '/' + path;
-  const res = await fetch(url, { headers:{ 'Authorization':'Bearer '+token, 'Accept':'application/json' } });
+  const res = await graphFetch(url, { headers:{ 'Authorization':'Bearer '+token, 'Accept':'application/json' } });
   if(!res.ok){ const e=await res.json().catch(()=>({})); throw new Error(`Graph API ${res.status}: ${e?.error?.message||res.statusText}`); }
   return res.json();
 }
@@ -2254,15 +2266,15 @@ async function savePoContact(port, carrierKey, { method, to, to2, name }){
 // 引き継がれて拒否される場合があるため、まずdownloadUrlを取得してヘッダー無しで取得する
 async function downloadFileBytes(driveId, itemId){
   const token = await LEENAI.auth.token('graph');
-  const metaRes = await fetch(`${GRAPH_API}/drives/${driveId}/items/${itemId}?$select=@microsoft.graph.downloadUrl`, {
+  const metaRes = await graphFetch(`${GRAPH_API}/drives/${driveId}/items/${itemId}?$select=@microsoft.graph.downloadUrl`, {
     headers:{ 'Authorization':'Bearer '+token }
   });
   if(!metaRes.ok) throw new Error(`Graph API ${metaRes.status}: ファイル情報の取得に失敗しました`);
   const meta = await metaRes.json();
   const downloadUrl = meta['@microsoft.graph.downloadUrl'];
   const res = downloadUrl
-    ? await fetch(downloadUrl)
-    : await fetch(`${GRAPH_API}/drives/${driveId}/items/${itemId}/content`, { headers:{ 'Authorization':'Bearer '+token } });
+    ? await graphFetch(downloadUrl)
+    : await graphFetch(`${GRAPH_API}/drives/${driveId}/items/${itemId}/content`, { headers:{ 'Authorization':'Bearer '+token } });
   if(!res.ok) throw new Error(`Graph API ${res.status}: ファイルのダウンロードに失敗しました`);
   return res.arrayBuffer();
 }
@@ -2984,6 +2996,8 @@ async function searchBkg(){
       setMiniFlow(3);
     } else {
       // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
+      // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
+      if(!_webApply) await loadWebApply().then(renderWebApply).catch(e => console.warn('WEB申請の再読込に失敗', e));
       html += webApplyBoxHtml(carrierName, polName) ||
         `<div style="color:var(--warn);font-size:12px;margin-top:4px;">⚠️ ${carrierName} / ${polName} のカードがページ内に見つかりませんでした。PO EXCEL.xlsxを確認してください。</div>`;
     }
