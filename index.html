@@ -915,7 +915,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.27',
+  version:     '1.28',
   date:        '2026-12-17',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -2850,7 +2850,21 @@ async function createMailDraft(to, cc, subject, bodyText, attachmentBytes, attac
 // B-06 ブッキングスケジュール（同じDataverse・読み取り専用。GETのみで書き込みはしない）
 const B06_ES = 'leenai_b06_bookings';
 const B06_SELECT = ['leenai_bkgno','leenai_invoiceno','leenai_port','leenai_pod','leenai_carrier','leenai_vessel',
-  'leenai_cyopen','leenai_cycut','leenai_etd','leenai_bkqty','leenai_delivery','leenai_approval','leenai_deleted'].join(',');
+  'leenai_cyopen','leenai_cycut','leenai_etd','leenai_bkqty','leenai_delivery','leenai_approval','leenai_approval_raw','leenai_deleted'].join(',');
+// B-06 の行に「キャンセル」「CANCEL」の記載があるか（Invoice No 欄等に手書きされることがある）。申請は止めず警告だけ出す
+function isB06CancelSuspect(r){
+  if(!r) return false;
+  return ['leenai_bkgno','leenai_invoiceno','leenai_approval','leenai_approval_raw','leenai_vessel','leenai_delivery']
+    .some(f => /キャンセル|CANCEL/i.test(String(r[f]||'')));
+}
+const B06_CANCEL_WARNING_HTML = '<div class="error-box" style="margin-bottom:8px;font-weight:700;">⚠️ B-06 でキャンセルの記載があります。申請前に確認してください</div>';
+// B-06 の POD 略称 → 正式名（B-06 index.html の POD_CP ＋ 釜山の略称）
+const B06_POD_ABBR = {PKG:'PORT KLANG', PORTKLANG:'PORT KLANG', VUNG:'VUNG TAU', VUNGTAU:'VUNG TAU', JAKA:'JAKARTA', JAKARTA:'JAKARTA', JKT:'JAKARTA',
+  SURA:'SURABAYA', SURABAYA:'SURABAYA', SUB:'SURABAYA', PUS:'PUSAN', BUS:'PUSAN', BUSAN:'PUSAN', PUSAN:'PUSAN'};
+function normalizeB06Pod(pod){
+  const p = String(pod||'').trim();
+  return B06_POD_ABBR[compactCarrierName(p)] || p;
+}
 // B-06 の行を BKG No（invoiceToo=true なら Invoice No も）の一致で取得。削除済み（leenai_deleted）は除く
 async function fetchB06Rows(keyword, invoiceToo){
   const kw = String(keyword).replace(/'/g,"''");
@@ -2943,7 +2957,8 @@ async function searchBkg(){
       delivery:     bkg.crcf9_delivery_location || '',
       containerQty: qty,
       qtyHtml,
-      plantAddress
+      plantAddress,
+      cancelSuspect: isB06CancelSuspect(b06Row)
     });
 
   } catch(e) {
@@ -2972,7 +2987,7 @@ async function searchB06Only(keyword){
   _b06Candidates = rows;
   const fmt = d => d ? String(d).substring(0,10).replace(/-/g,'/') : '—';
   const list = rows.map((r,i) => `<tr>
-      <td>${escapeXmlText(r.leenai_bkgno||'—')}</td><td>${escapeXmlText(r.leenai_invoiceno||'—')}</td>
+      <td>${escapeXmlText(r.leenai_bkgno||'—')}${isB06CancelSuspect(r) ? ' <span style="color:var(--danger,#e03131);font-weight:800;">キャンセル?</span>' : ''}</td><td>${escapeXmlText(r.leenai_invoiceno||'—')}</td>
       <td>${escapeXmlText(r.leenai_port||'—')}</td><td>${escapeXmlText(r.leenai_carrier||'—')}</td>
       <td>${escapeXmlText(r.leenai_vessel||'—')}</td><td>${fmt(r.leenai_cyopen)}</td>
       <td style="text-align:right;">${b06Qty(r) ?? '—'}</td>
@@ -2995,8 +3010,9 @@ function selectB06Candidate(i){
 
 // B-06 の1行をCOMPASSと同じ形にして結果を表示する（バン詰め場所はB-06に無いため既定値）
 function showB06Booking(r){
-  const carrierName = normalizeCompassCarrier(r.leenai_carrier) || '(未取得)';
-  const podRaw = String(r.leenai_pod||'').trim();
+  const carrierRaw  = normalizeCompassCarrier(r.leenai_carrier);
+  const carrierName = canonicalCarrierName(carrierRaw) || '(未取得)';
+  const podRaw = normalizeB06Pod(r.leenai_pod);
   const qty = b06Qty(r);
   clearMatch();
   renderBkgResult({
@@ -3006,6 +3022,8 @@ function showB06Booking(r){
     invoiceNo:    r.leenai_invoiceno || '',
     vessel:       r.leenai_vessel || '',
     carrierName,
+    carrierLabel: carrierRaw && carrierRaw !== carrierName ? `${carrierName} (B-06: ${carrierRaw})` : carrierName,
+    cancelSuspect: isB06CancelSuspect(r),
     polName:      String(r.leenai_port||'').trim() || '(未取得)',
     podName:      podRaw ? applyPusanTs(podRaw, carrierName) : '(未取得)',
     cyOpen:       b06Date(r.leenai_cyopen),
@@ -3032,12 +3050,13 @@ async function renderBkgResult(b){
   const fmtDate = d => d ? d.substring(0,10).replace(/-/g,'/') : '—';
   const h = v => escapeXmlText(v === null || v === undefined ? '' : v);
   let html = `<div class="result-card">
+    ${b.cancelSuspect ? B06_CANCEL_WARNING_HTML : ''}
     <div class="result-title">${h(b.title)}</div>
     <div class="result-grid">
       <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${h(b.bkgNo||'—')}</div></div>
       <div class="result-item"><div class="result-key">Invoice No</div><div class="result-val">${h(b.invoiceNo||'—')}</div></div>
       <div class="result-item"><div class="result-key">本船名</div><div class="result-val">${h(b.vessel||'—')}</div></div>
-      <div class="result-item"><div class="result-key">船社</div><div class="result-val highlight-val">${h(carrierName)}</div></div>
+      <div class="result-item"><div class="result-key">船社</div><div class="result-val highlight-val">${h(b.carrierLabel || carrierName)}</div></div>
       <div class="result-item"><div class="result-key">POL</div><div class="result-val highlight-val">${h(polName)}</div></div>
       <div class="result-item"><div class="result-key">POD</div><div class="result-val">${h(podName)}</div></div>
       <div class="result-item"><div class="result-key">CY OPEN</div><div class="result-val">${fmtDate(b.cyOpen)}</div></div>
@@ -3236,23 +3255,56 @@ function compactCarrierName(name){
   return String(name||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 }
 
+// 船社の別名表（先頭が正式名）。B-06 index.html の CARRIER_ALIAS をそのまま写し、PAN OCEAN に 'PAN' を追加（2026-12-17 指定：B-06 の PAN = PAN OCEAN）
+// B-06 の船社名は手入力の略称（PAN・DY・HA・MSK 等）があるため、カード照合の前に正式名へ直す。比較は compactCarrierName 同士
+const CARRIER_ALIAS = [
+  ['ONE','OCEAN NETWORK EXPRESS'], ['CNC','CNC LINE','CHENG LIE'], ['KMTC','KM','KOREA MARINE'], ['YANG MING','YM','YML','YANGMING','YANMING'],
+  ['INTERASIA','INTER','IAL','INTER ASIA'], ['MAERSK','MRK','MSK','MARSK','MERSK'], ['HEUNG-A','HA','HEUNGA','HEUNG','HAL','HEUNG A'],
+  ['NAMSUNG','NS','NSL'], ['JINJIANG','JIN','JINJANG','JIN JIANG','JIN JANG'], ['DONG YOUNG','DY','DYL','DONGYOUNG'], ['SINOKOR','SK','SNK','SN'],
+  ['OOCL','OCL'], ['WAN HAI','WAN','WHL','WANHAI'], ['HAPAG-LLOYD','HPG','HLC','HAPAG','HAPAG LLOYD','HAPPAG','HAPPAG LLOYD'], ['EVERGREEN','EVER','EMC'], ['CMA CGM','CMA'],
+  ['COSCO'], ['DONGJIN','DJ'], ['PAN OCEAN','PANOCEAN','PANP','PAN'], ['PAN CONTINENTAL','PCL','PANCON'], ['TS LINES','TSL'], ['SITC'], ['MSC'], ['ZIM'], ['RCL'],
+  ['CK LINE','CKL'], ['HMM','HYUNDAI'], ['EHIME','EHIME OCEAN'], ['ASL'], ['ROUND EXPRESS','ROUND'], ['SEALAND','SEA LAND']];
+// 末尾の括弧書きを除く（例：「PAN(3)」→「PAN」、「MAERSK (2/15)」→「MAERSK」）。COMPASSの OOCL(N) 等は normalizeCompassCarrier が先に処理する
+function stripTrailingParen(name){
+  return String(name||'').replace(/\s*\([^()]*\)\s*$/,'').trim();
+}
+function carrierAliasGroup(name){
+  const k = compactCarrierName(name);
+  return k ? CARRIER_ALIAS.find(g => g.some(x => compactCarrierName(x) === k)) || null : null;
+}
+// 船社名を正式名に直す（括弧除去 → 別名表）。別名表に無ければ括弧を除いた名前のまま
+function canonicalCarrierName(name){
+  const n = stripTrailingParen(name);
+  const g = carrierAliasGroup(n);
+  return g ? g[0] : n;
+}
+
 function highlightCards(carrierName, polName){
-  const carrier = (carrierName||'').toLowerCase();
   const port    = portFromPol(polName);
   const matched = [];
+  // 照合に使う名前：元の名前・括弧を除いた名前・正式名（COMPASS・B-06共通）
+  const stripped  = stripTrailingParen(carrierName);
+  const group     = carrierAliasGroup(stripped);
+  const names     = [...new Set([carrierName, stripped, group ? group[0] : ''].filter(Boolean))];
+  const aliasKeys = group ? group.map(compactCarrierName) : [];
   document.querySelectorAll('#cardsGrid .card').forEach(card => {
     const pData = card.dataset.port;
     // 完全一致トークン方式：部分文字列一致(includes)だと「HEUNG A」の「A」や「TS LINE」の「LINE」等の
     // 短い/汎用的な単語が他社と誤マッチしていたため、2文字以上のトークンの完全一致のみで判定する
     const cTokens = card.dataset.carrier.toLowerCase().split(' ').filter(k => k.length >= 2);
-    const carrierTokens = carrier.split(' ').filter(k => k.length >= 2);
     // 加えて「圧縮名」の完全一致：英数字以外（空白・ハイフン・点・括弧等）を除いた大文字同士で比較する
     // （B-06の船社名は手入力のため「DONGYOUNG」「HEUNGA」等の表記ゆれがある。部分一致は使わない）
-    const cName = compactCarrierName(carrierName);
     const cardNames = [card.dataset.carrierKey, card.dataset.carrier, ...card.dataset.carrier.split(' ')].map(compactCarrierName);
-    const carrierMatch = cTokens.some(k => carrierTokens.includes(k)) ||
-                         carrierTokens.some(k => cTokens.includes(k)) ||
-                         (!!cName && cardNames.includes(cName));
+    // 別名表で別の船社と分かる場合は一致させない（例：PAN CONTINENTAL が「PAN」トークンで PAN OCEAN に付かないように）
+    const cardGroups = new Set(cardNames.map(n => carrierAliasGroup(n)).filter(Boolean).map(g => g[0]));
+    if(group && cardGroups.size && !cardGroups.has(group[0])){ card.classList.add('dimmed'); return; }
+    const carrierMatch = names.some(name => {
+      const carrierTokens = name.toLowerCase().split(' ').filter(k => k.length >= 2);
+      const cName = compactCarrierName(name);
+      return cTokens.some(k => carrierTokens.includes(k)) ||
+             carrierTokens.some(k => cTokens.includes(k)) ||
+             (!!cName && cardNames.includes(cName));
+    }) || aliasKeys.some(k => cardNames.includes(k));
     const portMatch = !port || pData === port;
     if(carrierMatch && portMatch){
       card.classList.add('matched');
