@@ -906,6 +906,8 @@ function startTool(){
   loadStaffMaster().catch(e=>console.warn('社員マスターを読み込めませんでした', e));
   loadPoContacts().then(contacts=>refreshCardContacts(contacts)).catch(()=>{});
   loadWebApply().then(renderWebApply).catch(e=>{
+    _spLoadErrors.web = e.message;
+    console.error('PO_WEB EXCEL.xlsx 読み込み失敗:', e.message);
     const s = document.getElementById('webApplyStatus');
     if(s) s.textContent = 'WEB申請の情報を読み込めませんでした：' + e.message;
   });
@@ -913,7 +915,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.24',
+  version:     '1.25',
   date:        '2026-12-17',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -930,7 +932,10 @@ const GRAPH_API = 'https://graph.microsoft.com/v1.0';
 // SharePointの保存場所（共有リンクではなく「パス」で探す）。保存場所を移す場合はここ1か所だけ直す
 // ※ 画面上部・船社カードの「フォルダ」「Excel」リンク（HTML内のhref）も同じパスのURLを直書きしているため、移す場合は合わせて直す
 const SP_SITE_URL  = 'https://leenear.sharepoint.com/sites/leenearsite1';
-const SP_SITE_PATH = 'leenear.sharepoint.com:/sites/leenearsite1';   // Graph: sites/{hostname}:/{サイトの相対パス}
+// Graph: drives/{SP_DRIVE_ID}/root:/{パス}（Files.Read.All で読める。sites/… はSites.Read.Allが無いため使わない）
+const SP_DRIVE_ID  = 'b!ZK58_9YllU-vETQD3Xz0TbOInXbVCXJHnQ2280KJBArFLeM_18EgRbSeoO-TW__U';   // leenearsite1「ドキュメント」ライブラリ
+// 予備：パスで読めない場合は「ピックアップオーダー」フォルダの共有リンクから探す
+const PO_BASE_SHARE_URL = 'https://leenear.sharepoint.com/:f:/s/leenearsite1/cgrpoFL5wt5sS46kYaoimnyKEgUDqCuqMr2RcZLJSO8JexbFCg';
 const SP_LIB_PATH  = '/sites/leenearsite1/Shared Documents';           // ドキュメントライブラリのサーバー相対パス
 const PO_BASE_PATH = '古紙/-. AI 活用/B-03G_PO_GUIDE(PO申請)/PICK UP ORDER/ピックアップオーダー';
 const encodeSpPath = p => p.split('/').map(encodeURIComponent).join('/');
@@ -944,10 +949,36 @@ const PO_EXCEL_NAME     = 'PO EXCEL.xlsx';
 const WEB_APPLY_EXCEL_NAME = 'PO_WEB EXCEL.xlsx';
 
 // PO_BASE_PATH 配下のファイル・フォルダのdriveItemをパスで取得（id・parentReference.driveId・webUrl 等）
+// ① drives/{SP_DRIVE_ID}/root:/{パス} → ② 失敗時は共有リンク(PO_BASE_SHARE_URL)のフォルダ直下から同名を探す
+// どちらも失敗した場合は両方のエラー（Graphのステータスコード入り）をまとめて投げ、コンソールにも出す
 const _spPathCache = {};
+const _spLoadErrors = {}; // 読み込み失敗の内容（BKG検索結果に表示する）
+async function fetchSpItemByPath(name){
+  let pathErr;
+  try {
+    return await graphGet(`drives/${SP_DRIVE_ID}/root:/${encodeSpPath(`${PO_BASE_PATH}/${name}`)}`);
+  } catch(e) {
+    pathErr = e;
+    console.warn(`SharePoint パス取得に失敗（${name}）。共有リンクから再試行します:`, e.message);
+  }
+  try {
+    const base = await graphGet(`shares/${encodeSharingUrl(PO_BASE_SHARE_URL)}/driveItem`);
+    const driveId = base.parentReference?.driveId;
+    const children = await graphGet(`drives/${driveId}/items/${base.id}/children?$select=id,name,webUrl,folder,file,parentReference&$top=999`);
+    const want = name.trim().toUpperCase();
+    const item = (children.value||[]).find(f => (f.name||'').trim().toUpperCase() === want);
+    if(!item) throw new Error(`共有フォルダ内に「${name}」がありません`);
+    item.parentReference = { ...(item.parentReference||{}), driveId };
+    return item;
+  } catch(e) {
+    const err = new Error(`SharePointの「${name}」を読み込めませんでした（パス: ${pathErr.message} ／ 共有リンク: ${e.message}）`);
+    console.error(err.message);
+    throw err;
+  }
+}
 function getSpItemByPath(name){
   if(!_spPathCache[name]){
-    _spPathCache[name] = graphGet(`sites/${SP_SITE_PATH}:/drive/root:/${encodeSpPath(`${PO_BASE_PATH}/${name}`)}`)
+    _spPathCache[name] = fetchSpItemByPath(name)
       .catch(e => { delete _spPathCache[name]; throw e; });
   }
   return _spPathCache[name];
@@ -1973,8 +2004,10 @@ async function loadPoContacts(){
       const to2Trim = to2?.trim()||'';
       _poContacts[key] = { method:method?.trim()||'', to:to?.trim()||'', to2:to2Trim, cc:to2Trim, name:name?.trim()||'', tel:(rows[i][telIdx]||'').trim() };
     }
+    delete _spLoadErrors.po;
   }catch(e){
-    console.warn('PO連絡先Excel読み込み失敗:', e.message);
+    console.error('PO連絡先Excel読み込み失敗:', e.message);
+    _spLoadErrors.po = e.message;
     _poContacts = {};
   }
   return _poContacts;
@@ -3012,9 +3045,12 @@ async function searchBkg(){
     } else {
       // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
       // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
-      if(!_webApply) await loadWebApply().then(renderWebApply).catch(e => console.warn('WEB申請の再読込に失敗', e));
+      if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
+        .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
       html += webApplyBoxHtml(carrierName, polName) ||
         `<div style="color:var(--warn);font-size:12px;margin-top:4px;">⚠️ ${carrierName} / ${polName} のカードがページ内に見つかりませんでした。PO EXCEL.xlsxを確認してください。</div>`;
+      // SharePointのExcelが読めていない場合は「カード無し」で終わらせず、原因（Graphのステータスコード）を表示する
+      html += spLoadErrorHtml();
     }
 
     html += '</div>';
@@ -3023,6 +3059,14 @@ async function searchBkg(){
   } catch(e) {
     showResult(`<div class="error-box">エラー: ${e.message}</div>`);
   }
+}
+
+// SharePoint（PO EXCEL / PO_WEB EXCEL）の読み込みエラーを表示する
+function spLoadErrorHtml(){
+  const items = [['PO EXCEL.xlsx', _spLoadErrors.po], ['PO_WEB EXCEL.xlsx（WEB申請）', _spLoadErrors.web]].filter(x => x[1]);
+  if(!items.length) return '';
+  return `<div class="error-box" style="margin-top:6px;font-size:12px;">❗ SharePointの読み込みに失敗しているため、正しく判定できていない可能性があります。<br>${
+    items.map(([n, m]) => `${escapeXmlText(n)}: ${escapeXmlText(m)}`).join('<br>')}</div>`;
 }
 
 // マッチしたカードから送信方法（メール／FAX）と宛先を抜き出して案内ボックスを作る
