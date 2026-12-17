@@ -915,7 +915,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.25',
+  version:     '1.26',
   date:        '2026-12-17',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -2847,6 +2847,29 @@ async function createMailDraft(to, cc, subject, bodyText, attachmentBytes, attac
 }
 
 // ── BKG Search ──
+// B-06 ブッキングスケジュール（同じDataverse・読み取り専用。GETのみで書き込みはしない）
+const B06_ES = 'leenai_b06_bookings';
+const B06_SELECT = ['leenai_bkgno','leenai_invoiceno','leenai_port','leenai_pod','leenai_carrier','leenai_vessel',
+  'leenai_cyopen','leenai_cycut','leenai_etd','leenai_bkqty','leenai_delivery','leenai_approval','leenai_deleted'].join(',');
+// B-06 の行を BKG No（invoiceToo=true なら Invoice No も）の一致で取得。削除済み（leenai_deleted）は除く
+async function fetchB06Rows(keyword, invoiceToo){
+  const kw = String(keyword).replace(/'/g,"''");
+  const match = invoiceToo ? `(leenai_bkgno eq '${kw}' or leenai_invoiceno eq '${kw}')` : `leenai_bkgno eq '${kw}'`;
+  const d = await dvGet(`${B06_ES}?$select=${B06_SELECT}&$filter=${encodeURIComponent(`${match} and leenai_deleted ne true`)}`);
+  return (d.value || []).filter(r => !r.leenai_deleted);
+}
+const b06Date = v => v ? String(v).substring(0,10) : null;
+const b06Qty  = r => (r && r.leenai_bkqty !== null && r.leenai_bkqty !== undefined && r.leenai_bkqty !== '') ? Number(r.leenai_bkqty) : null;
+// COMPASSのブッキングに対応するB-06の行（同じBKGが複数行ならInvoice Noが同じ行を優先）
+function pickB06RowForCompass(rows, invoiceNo){
+  if(!rows.length) return null;
+  const inv = String(invoiceNo||'').trim().toUpperCase();
+  return (inv && rows.find(r => String(r.leenai_invoiceno||'').trim().toUpperCase() === inv)) || rows[0];
+}
+const B06_EXCLUDED_APPROVALS = ['CANCEL','REJECTED'];
+
+let _b06Candidates = [];
+
 async function searchBkg(){
   const keyword = document.getElementById('bkgInput').value.trim().toUpperCase();
   if(!keyword){ alert('BKG No または Invoice No を入力してください'); return; }
@@ -2862,7 +2885,7 @@ async function searchBkg(){
       `_cr49f_carrier_id_value,_cr49f_region_japan_id_value,_cr49f_region_id_value`
     );
     if(!bkgData.value || bkgData.value.length === 0){
-      showResult(`<div class="error-box">「${keyword}」はCOMPASSに見つかりませんでした。BKG NoまたはInvoice Noを確認してください。</div>`);
+      await searchB06Only(keyword);
       return;
     }
     const bkg = bkgData.value[0];
@@ -2880,7 +2903,7 @@ async function searchBkg(){
     )
       .then(d => ((d.value||[]).find(r => r._crcf9_parker_plant_id_value) || {})._crcf9_parker_plant_id_value || null)
       .catch(() => null);
-    const [carrierName, polName, podNameRaw, containerQty, plantAddress] = await Promise.all([
+    const [carrierName, polName, podNameRaw, containerQty, plantAddress, b06Rows] = await Promise.all([
       carrierGuid ? dvGet(`crcf9_carriers(${carrierGuid})?$select=crcf9_carrier`).then(d=>normalizeCompassCarrier(d.crcf9_carrier)).catch(()=>'(未取得)') : Promise.resolve('(未取得)'),
       polGuid     ? dvGet(`crcf9_region_japans(${polGuid})?$select=crcf9_pol`).then(d=>d.crcf9_pol).catch(()=>'(未取得)')          : Promise.resolve('(未取得)'),
       podGuid     ? dvGet(`cr49f_regions(${podGuid})?$select=cr49f_pod`).then(d=>d.cr49f_pod).catch(()=>'(未取得)')                 : Promise.resolve('(未取得)'),
@@ -2889,176 +2912,280 @@ async function searchBkg(){
         .then(d => (d.value||[]).reduce((sum,r) => sum + (r.cr49f_count||0), 0))
         .catch(()=>''),
       plantGuid   ? dvGet(`crcf9_packer_plants(${plantGuid})?$select=crcf9_plant_address`).then(d=>d.crcf9_plant_address).catch(()=>'') : Promise.resolve(''),
+      // 本数はB-06ブッキングスケジュールの値を優先する。読めなくてもCOMPASS検索は止めない
+      bkg.cr49f_booking_no ? fetchB06Rows(bkg.cr49f_booking_no, false).catch(e => { console.warn('B-06の読み込みに失敗（COMPASSの本数を使用）', e); return []; }) : Promise.resolve([]),
     ]);
     const podName = podNameRaw === '(未取得)' ? podNameRaw : applyPusanTs(podNameRaw, carrierName);
 
-    // ③ ピックアップ希望日計算 (CY OPEN の前1営業日)
-    const cyOpen = bkg.cr49f_cy_open ? bkg.cr49f_cy_open.substring(0,10) : null;
-    const pickupDate = cyOpen ? calcPickupDate(cyOpen) : null;
-
-    // ④ カードマッチング
-    const matchedCards = highlightCards(carrierName, polName);
-
-    // ⑤ 結果表示
-    const fmtDate = d => d ? d.substring(0,10).replace(/-/g,'/') : '—';
-    let html = `<div class="result-card">
-      <div class="result-title">📋 COMPASS データ — ${bkgNo}</div>
-      <div class="result-grid">
-        <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${bkg.cr49f_booking_no||'—'}</div></div>
-        <div class="result-item"><div class="result-key">Invoice No</div><div class="result-val">${bkg.cr49f_invoice_no||'—'}</div></div>
-        <div class="result-item"><div class="result-key">本船名</div><div class="result-val">${bkg.cr49f_main_ship_name||'—'}</div></div>
-        <div class="result-item"><div class="result-key">船社</div><div class="result-val highlight-val">${carrierName}</div></div>
-        <div class="result-item"><div class="result-key">POL</div><div class="result-val highlight-val">${polName}</div></div>
-        <div class="result-item"><div class="result-key">POD</div><div class="result-val">${podName}</div></div>
-        <div class="result-item"><div class="result-key">CY OPEN</div><div class="result-val">${fmtDate(bkg.cr49f_cy_open)}</div></div>
-        <div class="result-item"><div class="result-key">CY CUT</div><div class="result-val">${fmtDate(bkg.cr49f_cy_cut)}</div></div>
-        <div class="result-item"><div class="result-key">ETD</div><div class="result-val">${fmtDate(bkg.cr49f_etd)}</div></div>
-        <div class="result-item"><div class="result-key">搬入先CY</div><div class="result-val">${bkg.crcf9_delivery_location||'—'}</div></div>
-      </div>`;
-
-    if(pickupDate){
-      // 下部の「送信前に確認・修正」内のピックアップ希望日欄と重複するため非表示。
-      // updatePickupDate()が参照するID要素はそのまま残し、機能はバックグラウンドで維持する
-      html += `<div class="pickup-date-box" style="display:none;" aria-hidden="true">
-        <div>
-          <div class="pd-label">📅 P/Oピックアップ希望日</div>
-          <div style="display:flex;align-items:baseline;gap:8px;">
-            <input type="date" class="pd-val-input" id="pdValDisplay" value="${pickupDate}" onchange="updatePickupDate(this.value)">
-            <span class="pd-dow" id="pdDowDisplay">(${getDow(pickupDate)})</span>
-          </div>
-        </div>
-        <div class="pd-note" id="pdNoteDisplay">CY OPEN (${fmtDate(bkg.cr49f_cy_open)}) の前1営業日</div>
-      </div>`;
+    // 本数：B-06に同じBKGがあり本数が入っていればB-06の値、無ければCOMPASSの合計
+    const b06Row = pickB06RowForCompass(b06Rows, bkg.cr49f_invoice_no);
+    const qtyB06 = b06Qty(b06Row);
+    const compassQty = containerQty !== '' ? String(containerQty) : '';
+    let qty = compassQty, qtyHtml = null;
+    if(qtyB06 !== null){
+      qty = String(qtyB06);
+      const differ = compassQty !== qty;
+      qtyHtml = `<span${differ ? ' style="color:#fd7e14;font-weight:800;"' : ''}>${escapeXmlText(qty)} (B-06) · COMPASS ${escapeXmlText(compassQty || '—')}${differ ? ' ⚠️' : ''}</span>`;
+    } else if(b06Rows.length){
+      console.warn('B-06に本数が未入力のため、COMPASSの本数を使用します');
     }
 
-    if(matchedCards.length > 0){
-      const firstCard   = document.getElementById(matchedCards[0]);
-      const matchedPort = firstCard.dataset.port;
-      const matchedKey  = firstCard.dataset.carrierKey;
-      const { vslName, voyNo } = parseVslVoy(bkg.cr49f_main_ship_name);
-      const isTatsumiOsaka = matchedPort === 'OSAKA' && ['HEUNG-A','KMTC','SINOKOR','NAMSUNG','DONG YOUNG','PAN OCEAN'].includes(matchedKey);
-      // バン詰め場所：COMPASSの営業所住所(crcf9_plant_address)があれば市区まで切り詰めて使用、なければ既定値
-      const vanningPlace = truncateToCityWard(plantAddress) || '埼玉県川口市';
-      lastBkgContext = {
-        bkgNo:        bkg.cr49f_booking_no || '',
-        vslName:      vslName,
-        voyNo:        voyNo,
-        pod:          podName,
-        pickupDate:   pickupDate,
-        cyCut:        bkg.cr49f_cy_cut ? bkg.cr49f_cy_cut.substring(0,10) : null,
-        etd:          bkg.cr49f_etd ? bkg.cr49f_etd.substring(0,10) : '', // NAHA CNCフォームのETD欄
-        containerQty: containerQty !== '' ? String(containerQty) : '',
-        port:         matchedPort,
-        carrierKey:   matchedKey,
-        memo:         isTatsumiOsaka ? '恐れ入りますが、受領後ご返信をお願いいたします。' : '', // 辰巳商会フォームの「要望事項」欄デフォルト文言
-        // 陸揚港（T/S）欄。TOKYO YANGMINGフォームは通常KAOHSIUNG T/S固定、TOKYO HAPAGフォーム（荷揚げ港）は仕向地と同じ値が初期値。いずれも編集可
-        dischargePort: matchedKey === 'HAPAG-LLOYD' ? (podName === '(未取得)' ? '' : podName) : 'KAOHSIUNG',
-        staffName:    getStaffName(), // 担当者名欄。ログイン中のCOMPASSアカウント名をデフォルトにし、編集可能
-        itemName:     'WASTE PAPER(古紙)', // 品名欄。YANGMING/INTERASIA大阪フォームで使用。通常はWASTE PAPER(古紙)だがUSED CLOTHING(古着)等に編集可
-        vanningPlace: vanningPlace // バン詰め場所欄。TOKYO YANGMING/TOKYO KMTCフォームで使用、編集可。COMPASSの営業所住所があれば市区まで自動反映
-      };
-      html += contactBoxHtml(firstCard);
-      html += `<div class="edit-box edit-watermark">
-        <div class="edit-box-title">✏️ 送信前に確認・修正（COMPASSにない情報や誤りはここで直接入力してください）</div>
-        <div class="edit-grid">
-          <label>本船名
-            <input type="text" id="editVslName" value="${vslName}" oninput="updateBkgField('vslName', this.value)">
-          </label>
-          <label>航海番号
-            <input type="text" id="editVoyNo" value="${voyNo}" oninput="updateBkgField('voyNo', this.value)">
-          </label>
-          <label>仕向地（POD）
-            <input type="text" id="editPod" value="${podName === '(未取得)' ? '' : podName}" oninput="updateBkgField('pod', this.value)">
-          </label>
-          <label>ピックアップ希望日
-            <input type="date" id="editPickupDate" value="${pickupDate || ''}" onchange="updatePickupDate(this.value)">
-            <span id="editPickupDateNote" style="font-size:11px;color:var(--text2);font-weight:400;">${pickupDate ? `CY OPEN (${fmtDate(bkg.cr49f_cy_open)}) の前1営業日` : ''}</span>
-          </label>
-          <label>コンテナ本数（40'DRY(9'6")・数字のみ）
-            <input type="number" id="editContainerQty" min="0" step="1" placeholder="例：2" value="${containerQty !== '' ? containerQty : ''}" oninput="updateBkgField('containerQty', this.value)">
-          </label>
-          <label>担当者名
-            <input type="text" id="editStaffName" value="${lastBkgContext.staffName}" oninput="updateBkgField('staffName', this.value)">
-          </label>
-          <label>品名
-            <select id="editItemName" onchange="updateBkgField('itemName', this.value)">
-              <option value="WASTE PAPER(古紙)" selected>WASTE PAPER(古紙)</option>
-              <option value="USED CLOTHING(古着)">USED CLOTHING(古着)</option>
-            </select>
-          </label>
-        </div>
-        ${matchedPort === 'NAHA' && matchedKey === 'CNC' ? `
-        <div class="edit-grid" style="margin-top:10px;">
-          <label>ETD
-            <input type="date" id="editEtd" value="${lastBkgContext.etd}" onchange="updateBkgField('etd', this.value)">
-          </label>
-        </div>` : ''}
-        ${matchedPort === 'TOKYO' && (matchedKey === 'YANGMING' || matchedKey === 'HAPAG-LLOYD') ? `
-        <div class="edit-grid" style="margin-top:10px;">
-          <label>${matchedKey === 'HAPAG-LLOYD' ? '荷揚げ港（T/Sの場合は積替港）' : '陸揚港（T/S）'}
-            <input type="text" id="editDischargePort" value="${escapeXmlText(lastBkgContext.dischargePort)}" oninput="updateBkgField('dischargePort', this.value)">
-          </label>
-        </div>` : ''}
-        ${matchedPort === 'TOKYO' && (matchedKey === 'YANGMING' || matchedKey === 'KMTC' || matchedKey === 'HAPAG-LLOYD') ? `
-        <div class="edit-grid" style="margin-top:10px;">
-          <label>バン詰め場所
-            <input type="text" id="editVanningPlace" list="vanningPlaceOptions" value="${vanningPlace}"
-              oninput="updateBkgField('vanningPlace', this.value)"
-              onfocus="this.dataset.prevValue=this.value; this.value='';"
-              onblur="if(!this.value.trim()){ this.value=this.dataset.prevValue||''; updateBkgField('vanningPlace', this.value); }">
-            <datalist id="vanningPlaceOptions">
-              <option value="埼玉県川口市"></option>
-              <option value="千葉県船橋市"></option>
-              <option value="神奈川県横浜市"></option>
-              <option value="横浜市都筑区"></option>
-              <option value="千葉県千葉市"></option>
-              <option value="群馬県安中市"></option>
-            </datalist>
-          </label>
-        </div>` : ''}
-        ${(() => {
-          const isYangmingTokyo = matchedPort === 'TOKYO' && matchedKey === 'YANGMING';
-          const isKmtcTokyo     = matchedPort === 'TOKYO' && matchedKey === 'KMTC';
-          const isCncKobeGroup  = matchedPort === 'KOBE' && (matchedKey === 'CNC' || matchedKey === 'HEUNG-A' || matchedKey === 'COSCO');
-          const isHapagTokyo    = matchedPort === 'TOKYO' && matchedKey === 'HAPAG-LLOYD';
-          const isHapagKobe     = matchedPort === 'KOBE' && matchedKey === 'HAPAG-LLOYD';
-          const isCncNaha       = matchedPort === 'NAHA' && matchedKey === 'CNC';
-          if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo && !isHapagKobe && !isCncNaha) return '';
-          const note = isYangmingTokyo ? 'フォーム右側余白に印字されます。最大6行、改行で行分け'
-            : isKmtcTokyo ? 'フォーム右列の空白欄（CK LINEの下）に印字されます。最大8行、改行で行分け'
-            : isCncKobeGroup ? '「その他指定事項（危険品、オーバーディメンション等）」欄に印字されます。最大2行、改行で行分け'
-            : isHapagTokyo ? 'Excelの「リマーク」欄に入力されます。1行（改行はスペースでつなぎます）'
-            : isHapagKobe ? '「備考」欄に印字されます。最大2行、改行で行分け'
-            : isCncNaha ? 'Excelの「Remark」欄に入力されます。経由港など（例：(via QINGDAO, CHINA)）'
-            : '「要望事項」欄に印字されます。1行のみ';
-          const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : (isCncKobeGroup || isHapagKobe) ? 2 : 1;
-          return `<label style="display:block;margin-top:10px;">メモ（${note}）
-          <textarea id="editMemo" rows="${rows}" style="width:100%;resize:vertical;" placeholder="例：特殊コンテナにつき当日ピック希望" oninput="updateBkgField('memo', this.value)">${escapeXmlText(lastBkgContext.memo || '')}</textarea>
-        </label>`;
-        })()}
-      </div>`;
-      html += `<button class="btn btn-primary" style="background:var(--accent2);margin:2px 8px 2px 0;padding:9px 18px;font-size:10px;font-weight:800;border-radius:6px;" onclick="autoFillDirect('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}', this)"><span style="font-size:11px;">📝</span> <span style="font-size:11.5px;">P/O自動作成(MAIL,FAX)</span></button>
-      <button class="goto-btn" style="display:none;background:var(--accent);padding:6px 13px;font-size:12px;font-weight:600;" onclick="autoFetchForm('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}')">📂 フォーム(空白)</button>
-      <button class="goto-btn" style="display:none;background:var(--surface2);color:var(--text2);margin-left:8px;" onclick="scrollToCard('${matchedCards[0]}')">🔎 詳細カードを見る</button>
-      <div id="autoFetchResult" style="margin-top:10px;"></div>`;
-      setMiniFlow(3);
-    } else {
-      // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
-      // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
-      if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
-        .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
-      html += webApplyBoxHtml(carrierName, polName) ||
-        `<div style="color:var(--warn);font-size:12px;margin-top:4px;">⚠️ ${carrierName} / ${polName} のカードがページ内に見つかりませんでした。PO EXCEL.xlsxを確認してください。</div>`;
-      // SharePointのExcelが読めていない場合は「カード無し」で終わらせず、原因（Graphのステータスコード）を表示する
-      html += spLoadErrorHtml();
-    }
-
-    html += '</div>';
-    showResult(html);
+    await renderBkgResult({
+      source:       'COMPASS',
+      title:        `📋 COMPASS データ — ${bkgNo}`,
+      bkgNo:        bkg.cr49f_booking_no || '',
+      invoiceNo:    bkg.cr49f_invoice_no || '',
+      vessel:       bkg.cr49f_main_ship_name || '',
+      carrierName, polName, podName,
+      cyOpen:       b06Date(bkg.cr49f_cy_open),
+      cyCut:        b06Date(bkg.cr49f_cy_cut),
+      etd:          b06Date(bkg.cr49f_etd),
+      delivery:     bkg.crcf9_delivery_location || '',
+      containerQty: qty,
+      qtyHtml,
+      plantAddress
+    });
 
   } catch(e) {
-    showResult(`<div class="error-box">エラー: ${e.message}</div>`);
+    showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`);
   }
+}
+
+// COMPASSに無いブッキング → B-06 ブッキングスケジュールから探す（BKG No または Invoice No）
+async function searchB06Only(keyword){
+  showResult('<div class="loading-box"><div class="spinner"></div>COMPASSに無いため、B-06 ブッキングスケジュールを照会中...</div>');
+  let rows;
+  try {
+    rows = await fetchB06Rows(keyword, true);
+  } catch(e) {
+    console.warn('B-06の読み込みに失敗', e);
+    showResult(`<div class="error-box">「${escapeXmlText(keyword)}」はCOMPASSに見つかりませんでした。（B-06 ブッキングスケジュールの照会にも失敗しました: ${escapeXmlText(e.message)}）</div>`);
+    return;
+  }
+  rows = rows.filter(r => !B06_EXCLUDED_APPROVALS.includes(String(r.leenai_approval||'').trim().toUpperCase()));
+  if(!rows.length){
+    showResult(`<div class="error-box">「${escapeXmlText(keyword)}」はCOMPASS・B-06 どちらにも見つかりませんでした。BKG NoまたはInvoice Noを確認してください。</div>`);
+    return;
+  }
+  if(rows.length === 1){ showB06Booking(rows[0]); return; }
+  // 同じBKGが複数行 → 自動で選ばず、一覧から選んでもらう
+  _b06Candidates = rows;
+  const fmt = d => d ? String(d).substring(0,10).replace(/-/g,'/') : '—';
+  const list = rows.map((r,i) => `<tr>
+      <td>${escapeXmlText(r.leenai_bkgno||'—')}</td><td>${escapeXmlText(r.leenai_invoiceno||'—')}</td>
+      <td>${escapeXmlText(r.leenai_port||'—')}</td><td>${escapeXmlText(r.leenai_carrier||'—')}</td>
+      <td>${escapeXmlText(r.leenai_vessel||'—')}</td><td>${fmt(r.leenai_cyopen)}</td>
+      <td style="text-align:right;">${b06Qty(r) ?? '—'}</td>
+      <td><button class="btn btn-primary" type="button" style="padding:4px 10px;font-size:11px;" onclick="selectB06Candidate(${i})">選択</button></td>
+    </tr>`).join('');
+  showResult(`<div class="result-card">
+    <div class="result-title">📋 B-06 ブッキングスケジュールから取得（COMPASS未登録）</div>
+    <div style="font-size:12px;margin:4px 0 8px;">「${escapeXmlText(keyword)}」に該当する行が ${rows.length} 件あります。申請する行を選んでください。</div>
+    <div style="overflow-x:auto;"><table class="b06-pick" style="width:100%;border-collapse:collapse;font-size:12px;">
+      <thead><tr style="text-align:left;"><th>BKG No</th><th>Invoice No</th><th>港</th><th>船社</th><th>本船</th><th>CY OPEN</th><th>本数</th><th></th></tr></thead>
+      <tbody>${list}</tbody>
+    </table></div>
+  </div>`);
+}
+
+function selectB06Candidate(i){
+  const r = _b06Candidates[i];
+  if(r) showB06Booking(r);
+}
+
+// B-06 の1行をCOMPASSと同じ形にして結果を表示する（バン詰め場所はB-06に無いため既定値）
+function showB06Booking(r){
+  const carrierName = normalizeCompassCarrier(r.leenai_carrier) || '(未取得)';
+  const podRaw = String(r.leenai_pod||'').trim();
+  const qty = b06Qty(r);
+  clearMatch();
+  renderBkgResult({
+    source:       'B06',
+    title:        `📋 B-06 ブッキングスケジュールから取得（COMPASS未登録） — ${r.leenai_bkgno || ''}`,
+    bkgNo:        r.leenai_bkgno || '',
+    invoiceNo:    r.leenai_invoiceno || '',
+    vessel:       r.leenai_vessel || '',
+    carrierName,
+    polName:      String(r.leenai_port||'').trim() || '(未取得)',
+    podName:      podRaw ? applyPusanTs(podRaw, carrierName) : '(未取得)',
+    cyOpen:       b06Date(r.leenai_cyopen),
+    cyCut:        b06Date(r.leenai_cycut),
+    etd:          b06Date(r.leenai_etd),
+    delivery:     r.leenai_delivery || '',
+    containerQty: qty !== null ? String(qty) : '',
+    qtyHtml:      null,
+    plantAddress: ''
+  }).catch(e => showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`));
+}
+
+// 検索結果の表示とP/O作成用のlastBkgContext設定（COMPASS・B-06共通）
+async function renderBkgResult(b){
+  const { carrierName, polName, podName, containerQty } = b;
+
+  // ③ ピックアップ希望日計算 (CY OPEN の前1営業日)
+  const pickupDate = b.cyOpen ? calcPickupDate(b.cyOpen) : null;
+
+  // ④ カードマッチング
+  const matchedCards = highlightCards(carrierName, polName);
+
+  // ⑤ 結果表示
+  const fmtDate = d => d ? d.substring(0,10).replace(/-/g,'/') : '—';
+  const h = v => escapeXmlText(v === null || v === undefined ? '' : v);
+  let html = `<div class="result-card">
+    <div class="result-title">${h(b.title)}</div>
+    <div class="result-grid">
+      <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${h(b.bkgNo||'—')}</div></div>
+      <div class="result-item"><div class="result-key">Invoice No</div><div class="result-val">${h(b.invoiceNo||'—')}</div></div>
+      <div class="result-item"><div class="result-key">本船名</div><div class="result-val">${h(b.vessel||'—')}</div></div>
+      <div class="result-item"><div class="result-key">船社</div><div class="result-val highlight-val">${h(carrierName)}</div></div>
+      <div class="result-item"><div class="result-key">POL</div><div class="result-val highlight-val">${h(polName)}</div></div>
+      <div class="result-item"><div class="result-key">POD</div><div class="result-val">${h(podName)}</div></div>
+      <div class="result-item"><div class="result-key">CY OPEN</div><div class="result-val">${fmtDate(b.cyOpen)}</div></div>
+      <div class="result-item"><div class="result-key">CY CUT</div><div class="result-val">${fmtDate(b.cyCut)}</div></div>
+      <div class="result-item"><div class="result-key">ETD</div><div class="result-val">${fmtDate(b.etd)}</div></div>
+      <div class="result-item"><div class="result-key">搬入先CY</div><div class="result-val">${h(b.delivery||'—')}</div></div>
+      <div class="result-item"><div class="result-key">本数</div><div class="result-val">${b.qtyHtml || h(containerQty || '—')}</div></div>
+    </div>`;
+
+  if(pickupDate){
+    // 下部の「送信前に確認・修正」内のピックアップ希望日欄と重複するため非表示。
+    // updatePickupDate()が参照するID要素はそのまま残し、機能はバックグラウンドで維持する
+    html += `<div class="pickup-date-box" style="display:none;" aria-hidden="true">
+      <div>
+        <div class="pd-label">📅 P/Oピックアップ希望日</div>
+        <div style="display:flex;align-items:baseline;gap:8px;">
+          <input type="date" class="pd-val-input" id="pdValDisplay" value="${pickupDate}" onchange="updatePickupDate(this.value)">
+          <span class="pd-dow" id="pdDowDisplay">(${getDow(pickupDate)})</span>
+        </div>
+      </div>
+      <div class="pd-note" id="pdNoteDisplay">CY OPEN (${fmtDate(b.cyOpen)}) の前1営業日</div>
+    </div>`;
+  }
+
+  if(matchedCards.length > 0){
+    const firstCard   = document.getElementById(matchedCards[0]);
+    const matchedPort = firstCard.dataset.port;
+    const matchedKey  = firstCard.dataset.carrierKey;
+    const { vslName, voyNo } = parseVslVoy(b.vessel);
+    const isTatsumiOsaka = matchedPort === 'OSAKA' && ['HEUNG-A','KMTC','SINOKOR','NAMSUNG','DONG YOUNG','PAN OCEAN'].includes(matchedKey);
+    // バン詰め場所：COMPASSの営業所住所(crcf9_plant_address)があれば市区まで切り詰めて使用、なければ既定値（B-06は営業所住所なし）
+    const vanningPlace = truncateToCityWard(b.plantAddress) || '埼玉県川口市';
+    lastBkgContext = {
+      bkgNo:        b.bkgNo || '',
+      vslName:      vslName,
+      voyNo:        voyNo,
+      pod:          podName,
+      pickupDate:   pickupDate,
+      cyCut:        b.cyCut || null,
+      etd:          b.etd || '', // NAHA CNCフォームのETD欄
+      containerQty: containerQty || '',
+      port:         matchedPort,
+      carrierKey:   matchedKey,
+      memo:         isTatsumiOsaka ? '恐れ入りますが、受領後ご返信をお願いいたします。' : '', // 辰巳商会フォームの「要望事項」欄デフォルト文言
+      // 陸揚港（T/S）欄。TOKYO YANGMINGフォームは通常KAOHSIUNG T/S固定、TOKYO HAPAGフォーム（荷揚げ港）は仕向地と同じ値が初期値。いずれも編集可
+      dischargePort: matchedKey === 'HAPAG-LLOYD' ? (podName === '(未取得)' ? '' : podName) : 'KAOHSIUNG',
+      staffName:    getStaffName(), // 担当者名欄。ログイン中のCOMPASSアカウント名をデフォルトにし、編集可能
+      itemName:     'WASTE PAPER(古紙)', // 品名欄。YANGMING/INTERASIA大阪フォームで使用。通常はWASTE PAPER(古紙)だがUSED CLOTHING(古着)等に編集可
+      vanningPlace: vanningPlace // バン詰め場所欄。TOKYO YANGMING/TOKYO KMTCフォームで使用、編集可。COMPASSの営業所住所があれば市区まで自動反映
+    };
+    html += contactBoxHtml(firstCard);
+    html += `<div class="edit-box edit-watermark">
+      <div class="edit-box-title">✏️ 送信前に確認・修正（${b.source === 'B06' ? 'B-06' : 'COMPASS'}にない情報や誤りはここで直接入力してください）</div>
+      <div class="edit-grid">
+        <label>本船名
+          <input type="text" id="editVslName" value="${h(vslName)}" oninput="updateBkgField('vslName', this.value)">
+        </label>
+        <label>航海番号
+          <input type="text" id="editVoyNo" value="${h(voyNo)}" oninput="updateBkgField('voyNo', this.value)">
+        </label>
+        <label>仕向地（POD）
+          <input type="text" id="editPod" value="${podName === '(未取得)' ? '' : h(podName)}" oninput="updateBkgField('pod', this.value)">
+        </label>
+        <label>ピックアップ希望日
+          <input type="date" id="editPickupDate" value="${pickupDate || ''}" onchange="updatePickupDate(this.value)">
+          <span id="editPickupDateNote" style="font-size:11px;color:var(--text2);font-weight:400;">${pickupDate ? `CY OPEN (${fmtDate(b.cyOpen)}) の前1営業日` : ''}</span>
+        </label>
+        <label>コンテナ本数（40'DRY(9'6")・数字のみ）
+          <input type="number" id="editContainerQty" min="0" step="1" placeholder="例：2" value="${h(containerQty || '')}" oninput="updateBkgField('containerQty', this.value)">
+        </label>
+        <label>担当者名
+          <input type="text" id="editStaffName" value="${h(lastBkgContext.staffName)}" oninput="updateBkgField('staffName', this.value)">
+        </label>
+        <label>品名
+          <select id="editItemName" onchange="updateBkgField('itemName', this.value)">
+            <option value="WASTE PAPER(古紙)" selected>WASTE PAPER(古紙)</option>
+            <option value="USED CLOTHING(古着)">USED CLOTHING(古着)</option>
+          </select>
+        </label>
+      </div>
+      ${matchedPort === 'NAHA' && matchedKey === 'CNC' ? `
+      <div class="edit-grid" style="margin-top:10px;">
+        <label>ETD
+          <input type="date" id="editEtd" value="${lastBkgContext.etd}" onchange="updateBkgField('etd', this.value)">
+        </label>
+      </div>` : ''}
+      ${matchedPort === 'TOKYO' && (matchedKey === 'YANGMING' || matchedKey === 'HAPAG-LLOYD') ? `
+      <div class="edit-grid" style="margin-top:10px;">
+        <label>${matchedKey === 'HAPAG-LLOYD' ? '荷揚げ港（T/Sの場合は積替港）' : '陸揚港（T/S）'}
+          <input type="text" id="editDischargePort" value="${escapeXmlText(lastBkgContext.dischargePort)}" oninput="updateBkgField('dischargePort', this.value)">
+        </label>
+      </div>` : ''}
+      ${matchedPort === 'TOKYO' && (matchedKey === 'YANGMING' || matchedKey === 'KMTC' || matchedKey === 'HAPAG-LLOYD') ? `
+      <div class="edit-grid" style="margin-top:10px;">
+        <label>バン詰め場所
+          <input type="text" id="editVanningPlace" list="vanningPlaceOptions" value="${vanningPlace}"
+            oninput="updateBkgField('vanningPlace', this.value)"
+            onfocus="this.dataset.prevValue=this.value; this.value='';"
+            onblur="if(!this.value.trim()){ this.value=this.dataset.prevValue||''; updateBkgField('vanningPlace', this.value); }">
+          <datalist id="vanningPlaceOptions">
+            <option value="埼玉県川口市"></option>
+            <option value="千葉県船橋市"></option>
+            <option value="神奈川県横浜市"></option>
+            <option value="横浜市都筑区"></option>
+            <option value="千葉県千葉市"></option>
+            <option value="群馬県安中市"></option>
+          </datalist>
+        </label>
+      </div>` : ''}
+      ${(() => {
+        const isYangmingTokyo = matchedPort === 'TOKYO' && matchedKey === 'YANGMING';
+        const isKmtcTokyo     = matchedPort === 'TOKYO' && matchedKey === 'KMTC';
+        const isCncKobeGroup  = matchedPort === 'KOBE' && (matchedKey === 'CNC' || matchedKey === 'HEUNG-A' || matchedKey === 'COSCO');
+        const isHapagTokyo    = matchedPort === 'TOKYO' && matchedKey === 'HAPAG-LLOYD';
+        const isHapagKobe     = matchedPort === 'KOBE' && matchedKey === 'HAPAG-LLOYD';
+        const isCncNaha       = matchedPort === 'NAHA' && matchedKey === 'CNC';
+        if(!isYangmingTokyo && !isKmtcTokyo && !isCncKobeGroup && !isTatsumiOsaka && !isHapagTokyo && !isHapagKobe && !isCncNaha) return '';
+        const note = isYangmingTokyo ? 'フォーム右側余白に印字されます。最大6行、改行で行分け'
+          : isKmtcTokyo ? 'フォーム右列の空白欄（CK LINEの下）に印字されます。最大8行、改行で行分け'
+          : isCncKobeGroup ? '「その他指定事項（危険品、オーバーディメンション等）」欄に印字されます。最大2行、改行で行分け'
+          : isHapagTokyo ? 'Excelの「リマーク」欄に入力されます。1行（改行はスペースでつなぎます）'
+          : isHapagKobe ? '「備考」欄に印字されます。最大2行、改行で行分け'
+          : isCncNaha ? 'Excelの「Remark」欄に入力されます。経由港など（例：(via QINGDAO, CHINA)）'
+          : '「要望事項」欄に印字されます。1行のみ';
+        const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : (isCncKobeGroup || isHapagKobe) ? 2 : 1;
+        return `<label style="display:block;margin-top:10px;">メモ（${note}）
+        <textarea id="editMemo" rows="${rows}" style="width:100%;resize:vertical;" placeholder="例：特殊コンテナにつき当日ピック希望" oninput="updateBkgField('memo', this.value)">${escapeXmlText(lastBkgContext.memo || '')}</textarea>
+      </label>`;
+      })()}
+    </div>`;
+    html += `<button class="btn btn-primary" style="background:var(--accent2);margin:2px 8px 2px 0;padding:9px 18px;font-size:10px;font-weight:800;border-radius:6px;" onclick="autoFillDirect('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}', this)"><span style="font-size:11px;">📝</span> <span style="font-size:11.5px;">P/O自動作成(MAIL,FAX)</span></button>
+    <button class="goto-btn" style="display:none;background:var(--accent);padding:6px 13px;font-size:12px;font-weight:600;" onclick="autoFetchForm('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}')">📂 フォーム(空白)</button>
+    <button class="goto-btn" style="display:none;background:var(--surface2);color:var(--text2);margin-left:8px;" onclick="scrollToCard('${matchedCards[0]}')">🔎 詳細カードを見る</button>
+    <div id="autoFetchResult" style="margin-top:10px;"></div>`;
+    setMiniFlow(3);
+  } else {
+    // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
+    // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
+    if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
+      .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    html += webApplyBoxHtml(carrierName, polName) ||
+      `<div style="color:var(--warn);font-size:12px;margin-top:4px;">⚠️ ${h(carrierName)} / ${h(polName)} のカードがページ内に見つかりませんでした。PO EXCEL.xlsxを確認してください。</div>`;
+    // SharePointのExcelが読めていない場合は「カード無し」で終わらせず、原因（Graphのステータスコード）を表示する
+    html += spLoadErrorHtml();
+  }
+
+  html += '</div>';
+  showResult(html);
 }
 
 // SharePoint（PO EXCEL / PO_WEB EXCEL）の読み込みエラーを表示する
