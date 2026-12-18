@@ -39,8 +39,18 @@
     --box-method-fax-bg:  #2a1608;
     --box-method-mail-bg: #0b2416;
     --box-method-web-bg:  #0c1a2e;
+    --zone-truck-bg:     #10261a;
+    --zone-truck-border: #2f6b45;
+    --zone-po-bg:        #0f1d3a;
+    --zone-po-border:    #2c4f8f;
+    --zone-divider:      #b8bec9;
   }
   [data-theme="light"]{
+    --zone-truck-bg:     #e6f4ea;
+    --zone-truck-border: #9ccfaa;
+    --zone-po-bg:        #e3eefc;
+    --zone-po-border:    #9dbcec;
+    --zone-divider:      #333a45;
     --fax-border:  #8a6fd6;
     --mail-border: #2a7a5a;
     --box-info-bg:      #e7f0fb;
@@ -307,10 +317,18 @@
   .ce-msg.error{color:#e05252;}
   .ce-msg.ok{color:#3cb371;}
   /* 🚚 TRUCK ドレージ依頼（NAHA） */
-  .truck-btn-row{margin:8px 0 10px;}
-  .truck-btn{background:#2e7d32;color:#fff;padding:8px 16px;font-size:12.5px;font-weight:800;border-radius:6px;}
+  .truck-btn-row{margin:6px 0 4px;}
+  .truck-btn{background:#2e7d32;color:#fff;padding:6.4px 12.8px;font-size:10px;font-weight:800;border-radius:5px;} /* v1.35: 従来の80% */
   .truck-btn:disabled{background:var(--surface2);color:var(--text2);cursor:not-allowed;opacity:.8;}
   .truck-btn-note{font-size:11px;color:var(--warn);margin-left:8px;font-weight:700;}
+  /* NAHA 結果の2区画（上 TRUCK・下 P/O） */
+  .result-card-zones{padding:12px 14px;}
+  .zone{border-radius:9px;padding:12px 14px;}
+  .zone-truck{background:var(--zone-truck-bg);border:1px solid var(--zone-truck-border);}
+  .zone-po{background:var(--zone-po-bg);border:1px solid var(--zone-po-border);}
+  .zone-title{font-size:13px;font-weight:800;color:var(--text);margin-bottom:6px;letter-spacing:1px;}
+  .zone-bkg{font-size:12px;color:var(--text2);font-family:var(--font-mono);margin-bottom:2px;}
+  .zone-divider{height:0;border-top:4px solid var(--zone-divider);margin:12px 0;border-radius:2px;}
   .truck-box{width:760px;max-height:92vh;overflow:auto;}
   .truck-sec{font-size:12px;font-weight:800;color:var(--text);margin:12px 0 4px;}
   .truck-tbl{width:100%;border-collapse:collapse;font-size:11.5px;}
@@ -945,7 +963,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.34',
+  version:     '1.35',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3083,8 +3101,9 @@ async function renderBkgResult(b){
   // ⑤ 結果表示
   const fmtDate = d => d ? d.substring(0,10).replace(/-/g,'/') : '—';
   const h = v => escapeXmlText(v === null || v === undefined ? '' : v);
-  let html = `<div class="result-card">
-    ${b.cancelSuspect ? B06_CANCEL_WARNING_HTML : ''}
+  // NAHAは上「🚚 TRUCK 依頼」／太線／下「📄 P/O 申請」の2区画にする（他の港は従来どおり1区画）
+  const isNahaZones = portFromPol(polName) === 'NAHA';
+  let html = `${isNahaZones ? '' : (b.cancelSuspect ? B06_CANCEL_WARNING_HTML : '')}
     <div class="result-title">${h(b.title)}</div>
     <div class="result-grid">
       <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${h(b.bkgNo||'—')}</div></div>
@@ -3099,7 +3118,7 @@ async function renderBkgResult(b){
       <div class="result-item"><div class="result-key">搬入先CY</div><div class="result-val">${h(b.delivery||'—')}</div></div>
       <div class="result-item"><div class="result-key">本数</div><div class="result-val">${b.qtyHtml || h(containerQty || '—')}</div></div>
     </div>
-    ${truckButtonHtml(b)}`;
+    ${isNahaZones ? '' : truckButtonHtml(b)}`;
 
   if(pickupDate){
     // 下部の「送信前に確認・修正」内のピックアップ希望日欄と重複するため非表示。
@@ -3238,8 +3257,21 @@ async function renderBkgResult(b){
     html += spLoadErrorHtml();
   }
 
-  html += '</div>';
-  showResult(html);
+  if(isNahaZones){
+    const podShown = podName && podName !== '(未取得)' ? podName : '—';
+    html = `${b.cancelSuspect ? B06_CANCEL_WARNING_HTML : ''}
+      <div class="zone zone-truck">
+        <div class="zone-title">🚚 TRUCK 依頼</div>
+        <div class="zone-bkg">BKG ${h(b.bkgNo || '—')} ／ INV ${h(b.invoiceNo || '—')} ／ POD ${h(podShown)}</div>
+        ${truckButtonHtml(b)}
+      </div>
+      <div class="zone-divider" role="separator"></div>
+      <div class="zone zone-po">
+        <div class="zone-title">📄 P/O 申請</div>
+        ${html}
+      </div>`;
+  }
+  showResult(`<div class="result-card${isNahaZones ? ' result-card-zones' : ''}">${html}</div>`);
 }
 
 // SharePoint（PO EXCEL / PO_WEB EXCEL）の読み込みエラーを表示する
@@ -3491,7 +3523,7 @@ function truckButtonHtml(b){
   if(portFromPol(b.polName) !== 'NAHA') return '';
   const off = b.source !== 'COMPASS' || !b.bookingId;
   return `<div class="truck-btn-row">
-    <button class="btn truck-btn" type="button" ${off ? 'disabled title="COMPASS登録後に依頼できます"' : 'onclick="openTruckDialog(this)"'}>🚚 TRUCK ドレージ依頼</button>
+    <button class="btn truck-btn" type="button" ${off ? 'disabled title="COMPASS登録後に依頼できます"' : 'onclick="openTruckDialog(this)"'}>🚚 NAHA TRUCK</button>
     ${off ? '<span class="truck-btn-note">COMPASS登録後に依頼できます</span>' : ''}
     <div id="truckResult"></div>
   </div>`;
