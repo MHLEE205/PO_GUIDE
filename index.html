@@ -945,7 +945,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.33',
+  version:     '1.34',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4098,7 +4098,8 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
     // pdf-libの複数行レイアウトは空白の無い日本語の長い行で止まるため、幅に合わせて先に改行しておく
     tf.setText(opts.multiline ? truckWrapLines(font, v, opts.fontSize || fs, w - 6).join('\n') : v);
     tf.setAlignment(TextAlignment.Left);
-    tf.addToPage(page, { x, y, width: w, height: h, font, textColor: BLACK, borderWidth: 0 });
+    // 背景・枠なし（undefined を明示しないと pdf-lib が白背景・黒枠を付ける）
+    tf.addToPage(page, { x, y, width: w, height: h, font, textColor: BLACK, backgroundColor: undefined, borderColor: undefined, borderWidth: 0 });
     tf.setFontSize(opts.fontSize || fs); // DA は addToPage で作られるため、その後に設定する
     return tf;
   };
@@ -4107,7 +4108,8 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
   [['chk_tsukan', '通関依頼'], ['chk_kensa', '検査依頼'], ['chk_booking', 'BOOKING案内'], ['chk_partial', 'Partialお知らせ']].forEach(([nm, lb], i) => {
     const cx = M + (i % 2) * (PW * 0.28), ry = TOP_Y - 6 * mm - Math.floor(i / 2) * 7 * mm;
     const cb = form.createCheckBox(nm);
-    cb.addToPage(page, { x: cx, y: ry - 3 * mm, width: 4 * mm, height: 4 * mm, borderColor: BLACK, borderWidth: 0.8, textColor: BLACK });
+    rect(cx, ry - 3 * mm, 4 * mm, 4 * mm, 0.8); // 枠はページに描く（入力欄には枠・背景を付けない）
+    cb.addToPage(page, { x: cx, y: ry - 3 * mm, width: 4 * mm, height: 4 * mm, textColor: BLACK, backgroundColor: undefined, borderColor: undefined, borderWidth: 0 });
     text(lb, cx + 5.5 * mm, ry - 2 * mm, 9);
   });
   if(truckName){
@@ -4177,15 +4179,26 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
   page.drawSvgPath('M 0 -3.5 L 0.9 -0.9 L 3.5 0 L 0.9 0.9 L 0 3.5 L -0.9 0.9 L -3.5 0 L -0.9 -0.9 Z', { x: pwX + 3.5, y: pwY + 2.6, color: GRAY });
   text(pw, pwX + 9, pwY, ps, GRAY);
   form.updateFieldAppearances(font); // 入力欄の表示をこのフォントで作る（開いた時から値が見え、日本語で直せる）
+  // 開いた時にビューアーの「フィールドの強調表示」（青い網掛け）を切る（Acrobat・Foxit共通。他のJSは入れない）
+  pdf.catalog.set(PDFLib.PDFName.of('OpenAction'), pdf.context.register(pdf.context.obj({
+    Type: 'Action', S: 'JavaScript', JS: PDFLib.PDFString.of('try { app.runtimeHighlight = false; } catch (e) {}')
+  })));
   return pdf.save();
 }
-// 幅に収まるように1文字単位で折り返した行の配列
+// 幅に収まるように折り返した行の配列。「、」「,」「。」空白の後ろで優先して切り、「品番(日本語名)」のかたまりは切らない。
+// 1かたまりが幅を超える時だけ1文字単位で切る
 function truckWrapLines(font, textValue, fs, w){
   const out = [];
+  const fits = t => font.widthOfTextAtSize(t, fs) <= w;
   for(const ln of String(textValue || '').split('\n')){
+    const tokens = ln.match(/[^、,，。\s　]*(?:[、,，。\s　]+|$)/g).filter(t => t !== '');
     let cur = '';
-    for(const ch of ln){
-      if(cur && font.widthOfTextAtSize(cur + ch, fs) > w){ out.push(cur); cur = ch; } else cur += ch;
+    for(const tk of tokens){
+      if(fits(cur + tk)){ cur += tk; continue; }
+      if(cur && fits(tk)){ out.push(cur); cur = tk; continue; }
+      for(const ch of tk){ // 長すぎるかたまりは1文字単位
+        if(cur && !fits(cur + ch)){ out.push(cur); cur = ch; } else cur += ch;
+      }
     }
     out.push(cur);
   }
