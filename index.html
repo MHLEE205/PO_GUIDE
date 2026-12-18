@@ -944,7 +944,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.31',
+  version:     '1.32',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4021,8 +4021,162 @@ function fitTruckPdfMemo(container){
     for(let i = 0; i < 8 && v.scrollWidth > v.clientWidth + 1; i++){ f *= 0.92; v.style.fontSize = f.toFixed(2) + 'px'; }
   });
 }
+// v1.32〜: Acrobat/Foxitで直せるよう、pdf-libで直接描き、値はすべて入力欄（AcroForm）にする。
+// 日本語フォント（Noto Sans JP・OFL）を初回だけCDNから読み込み、全体を埋め込む（入力欄で日本語を打てるように）。
+// フォントが読めない時だけ、従来の画像PDF（buildTruckPdfHtml）で作る
+const TRUCK_FONTKIT_URL = 'https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js';
+const TRUCK_JP_FONT_URL = 'https://cdn.jsdelivr.net/npm/@expo-google-fonts/noto-sans-jp@0.4.4/400Regular/NotoSansJP_400Regular.ttf';
+let _truckFontBytes = null;
+function loadScriptOnce(src){
+  return new Promise((resolve, reject) => {
+    if(document.querySelector(`script[src="${src}"]`) && window.fontkit) return resolve();
+    const s = document.createElement('script');
+    s.src = src; s.onload = () => resolve(); s.onerror = () => reject(new Error('読み込み失敗: ' + src));
+    document.head.appendChild(s);
+  });
+}
+async function loadTruckFont(){
+  if(!window.fontkit) await loadScriptOnce(TRUCK_FONTKIT_URL);
+  if(!_truckFontBytes){
+    const res = await fetch(TRUCK_JP_FONT_URL);
+    if(!res.ok) throw new Error(`日本語フォントを読み込めませんでした（HTTP ${res.status}）`);
+    _truckFontBytes = await res.arrayBuffer();
+  }
+  return { fontkit: window.fontkit, bytes: _truckFontBytes };
+}
 async function generateTruckPdf(ctx, rows, comment, truckName){
-  return renderHtmlToPdf(buildTruckPdfHtml(ctx, rows, comment, truckName), 794, fitTruckPdfMemo);
+  let jp;
+  try { jp = await loadTruckFont(); }
+  catch(e) {
+    console.warn('TRUCK: 日本語フォントを読めないため、入力欄なしのPDF（画像）で作成します', e);
+    return renderHtmlToPdf(buildTruckPdfHtml(ctx, rows, comment, truckName), 794, fitTruckPdfMemo);
+  }
+  return buildTruckFormPdf(ctx, rows, comment, truckName, jp);
+}
+// 元ツール（reportlab・A4）と同じ座標で描く。原点は左下（pt）
+async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
+  const { PDFDocument, rgb, TextAlignment } = PDFLib;
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(jp.fontkit);
+  // OpenTypeの置き換え（数字の文脈異体字など）を切る：置き換え後の字形は幅表に無く、全角幅で印字されるため
+  const TRUCK_NO_FEATURES = { liga: false, clig: false, calt: false, rlig: false, rclt: false, kern: false, locl: false, ccmp: false, dlig: false, palt: false, vert: false };
+  const font = await pdf.embedFont(jp.bytes, { subset: false, features: TRUCK_NO_FEATURES });
+  const page = pdf.addPage([595.28, 841.89]);
+  const form = pdf.getForm();
+  const mm = 72 / 25.4, W = 595.28, H = 841.89, M = 15 * mm, PW = W - 2 * M;
+  const BLACK = rgb(0, 0, 0), GRAY = rgb(0.533, 0.533, 0.533), LGRAY = rgb(0.8, 0.8, 0.8);
+  const text = (t, x, y, size, color = BLACK) => { if(t) page.drawText(String(t), { x, y, size, font, color }); };
+  const line = (x1, y1, x2, y2, thickness, color = BLACK) => page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness, color });
+  const rect = (x, y, w, h, bw) => page.drawRectangle({ x, y, width: w, height: h, borderColor: BLACK, borderWidth: bw });
+  // 1行の入力欄：入りきらない時は文字を小さくする
+  const field = (name, value, x, y, w, h, size = 11, opts = {}) => {
+    const tf = form.createTextField(name);
+    const v = String(value == null ? '' : value);
+    let fs = size;
+    if(!opts.multiline){ while(fs > 6 && font.widthOfTextAtSize(v, fs) > w - 4) fs -= 0.5; }
+    if(opts.multiline) tf.enableMultiline();
+    // pdf-libの複数行レイアウトは空白の無い日本語の長い行で止まるため、幅に合わせて先に改行しておく
+    tf.setText(opts.multiline ? truckWrapLines(font, v, opts.fontSize || fs, w - 6).join('\n') : v);
+    tf.setAlignment(TextAlignment.Left);
+    tf.addToPage(page, { x, y, width: w, height: h, font, textColor: BLACK, borderWidth: 0 });
+    tf.setFontSize(opts.fontSize || fs); // DA は addToPage で作られるため、その後に設定する
+    return tf;
+  };
+  // ① 上部：チェックボックス（入力可）・宛先
+  const TOP_Y = H - M;
+  [['chk_tsukan', '通関依頼'], ['chk_kensa', '検査依頼'], ['chk_booking', 'BOOKING案内'], ['chk_partial', 'Partialお知らせ']].forEach(([nm, lb], i) => {
+    const cx = M + (i % 2) * (PW * 0.28), ry = TOP_Y - 6 * mm - Math.floor(i / 2) * 7 * mm;
+    const cb = form.createCheckBox(nm);
+    cb.addToPage(page, { x: cx, y: ry - 3 * mm, width: 4 * mm, height: 4 * mm, borderColor: BLACK, borderWidth: 0.8, textColor: BLACK });
+    text(lb, cx + 5.5 * mm, ry - 2 * mm, 9);
+  });
+  if(truckName){
+    const t = `${truckName} 御中`;
+    text(t, M + PW - font.widthOfTextAtSize(t, 13), TOP_Y - 10 * mm, 13);
+  }
+  // ② 外枠
+  const MAIN_TOP = TOP_Y - 22 * mm, MAIN_BOTTOM = H * 0.38;
+  const LEFT_W = PW * 0.55, RIGHT_W = PW * 0.45, RIGHT_X = M + LEFT_W;
+  rect(M, MAIN_BOTTOM, PW, MAIN_TOP - MAIN_BOTTOM, 1.2);
+  line(RIGHT_X, MAIN_BOTTOM, RIGHT_X, MAIN_TOP, 0.8);
+  // ③ タイトル
+  const TITLE_Y = MAIN_TOP - 12 * mm;
+  line(M, TITLE_Y, RIGHT_X, TITLE_Y, 0.5);
+  const title = 'BOOKING（ドレージ依頼）';
+  text(title, M + LEFT_W / 2 - font.widthOfTextAtSize(title, 16) / 2, TITLE_Y + 3.5 * mm, 16);
+  // ④ ブッキング情報（値は入力欄）
+  const fields = [
+    ['bkg_no', 'BOOKING NO.', ctx.bkgNo], ['invoice_no', 'INVOICE NO.', ctx.invoiceNo], ['importer', 'IMPORTER', ctx.importer], ['cn_no', 'CN NO.', ctx.cnNo],
+    ['dep_port', 'DEP. PORT', ctx.polName || ctx.pol], ['des_port', 'DES. PORT', ctx.pod], ['carrier', 'CARRIER', ctx.carrier], ['vessel', 'VESSEL', ctx.vessel],
+    ['cy_open', 'CY OPEN', truckWithDow(ctx.cyOpen)], ['cy_cut', 'CY CUT', truckWithDow(ctx.cyCut)], ['etd', 'ETD', ctx.etd || ''], ['eta', 'ETA', ctx.eta || ''],
+    ['forwarder', '乙仲', ctx.forwarder], ['containers', 'CONTAINERS', truckContainersText(rows)]
+  ];
+  const ROW_H = 7.5 * mm, FIELD_X = M + 3 * mm, VALUE_X = M + 37 * mm, VAL_R = RIGHT_X - 3 * mm;
+  let y = TITLE_Y - 3 * mm;
+  fields.forEach(([nm, lb, v]) => {
+    y -= ROW_H;
+    text(lb, FIELD_X, y + 1.5 * mm, 9, GRAY);
+    field(nm, v, VALUE_X - 2, y + 0.4 * mm, VAL_R - VALUE_X + 2, ROW_H - 1 * mm, 11);
+    line(FIELD_X, y, VAL_R, y, 0.4, LGRAY);
+  });
+  y -= ROW_H * 0.8;
+  text('その他連絡事項', FIELD_X, y + 1.5 * mm, 9, GRAY);
+  text('→', FIELD_X + 36 * mm, y + 1.5 * mm, 9);
+  field('other_notes', '', FIELD_X + 40 * mm, MAIN_BOTTOM + 2 * mm, VAL_R - FIELD_X - 40 * mm, y + ROW_H * 0.8 - 1 * mm - MAIN_BOTTOM - 2 * mm, 10, { multiline: true, fontSize: 10 });
+  // ⑤ 右：コメント / ドレージ指示（複数行の入力欄。入りきらない時は文字を小さくする。部分的な太字は入力欄ではできないため普通の文字）
+  const MEMO_X = RIGHT_X + 2 * mm, MEMO_TOP = MAIN_TOP - 3 * mm, MEMO_BOT = MAIN_BOTTOM + 3 * mm, MEMO_W = RIGHT_W - 4 * mm;
+  text('コメント / ドレージ指示', MEMO_X + 1 * mm, MEMO_TOP - 4.5 * mm, 9, GRAY);
+  const cmt = String(comment || '').replace(/\*\*(.+?)\*\*/g, '$1');
+  const cW = MEMO_W - 2 * mm, cH = MEMO_TOP - 7 * mm - MEMO_BOT;
+  field('comment', cmt, MEMO_X + 1 * mm, MEMO_BOT, cW, cH, 11.5, { multiline: true, fontSize: truckFitFontSize(font, cmt, cW - 4, cH - 4, 11.5) });
+  // ⑥ 下：作業チェックリスト（日付・担当欄と右の欄も入力欄）
+  const CL_TOP = MAIN_BOTTOM - 3 * mm, CL_BOT = M, CL_H = CL_TOP - CL_BOT, C1 = 40 * mm, C2 = 55 * mm;
+  const list = ['引継ぎ担当者名', '搬入', '通関', 'D/Rチェック', 'FREIGHT MEMO', 'B/L 発行', 'DOCUMENTS作成', '銀行買い取り', 'L/S 申請', '輸入者へ連絡'];
+  const RH = CL_H / (list.length + 0.5);
+  rect(M, CL_BOT, PW, CL_H, 1.0);
+  let cy = CL_TOP;
+  list.forEach((it, i) => {
+    cy -= RH;
+    line(M, cy, M + PW, cy, 0.5, LGRAY);
+    line(M + C1, cy, M + C1, cy + RH, 0.5);
+    line(M + C1 + C2, cy, M + C1 + C2, cy + RH, 0.5);
+    text(it, M + C1 / 2 - font.widthOfTextAtSize(it, 10) / 2, cy + RH * 0.3, 10);
+    text('→', M + C1 + C2 + 5 * mm, cy + RH * 0.3, 10);
+    let rx = M + C1 + C2 + 10 * mm;
+    if(it === 'B/L 発行'){
+      text('問題点', M + C1 + C2 + 15 * mm, cy + RH * 0.5, 8, GRAY);
+      text('フィードバック', M + C1 + C2 + 15 * mm, cy + RH * 0.15, 8, GRAY);
+      rx = M + C1 + C2 + 15 * mm + font.widthOfTextAtSize('フィードバック', 8) + 2 * mm;
+    }
+    field(`cl${i + 1}_mid`, '', M + C1 + 1, cy + 1, C2 - 2, RH - 2, 10);
+    field(`cl${i + 1}_right`, '', rx, cy + 1, M + PW - rx - 1, RH - 2, 10);
+  });
+  // 下余白：Powered by（✦ はフォントに無いため図形で描く）
+  const pw = 'Powered by LEENAI Automation System', ps = 7.5;
+  const pwX = W / 2 - (font.widthOfTextAtSize(pw, ps) + 9) / 2, pwY = M / 2 - 2;
+  page.drawSvgPath('M 0 -3.5 L 0.9 -0.9 L 3.5 0 L 0.9 0.9 L 0 3.5 L -0.9 0.9 L -3.5 0 L -0.9 -0.9 Z', { x: pwX + 3.5, y: pwY + 2.6, color: GRAY });
+  text(pw, pwX + 9, pwY, ps, GRAY);
+  form.updateFieldAppearances(font); // 入力欄の表示をこのフォントで作る（開いた時から値が見え、日本語で直せる）
+  return pdf.save();
+}
+// 幅に収まるように1文字単位で折り返した行の配列
+function truckWrapLines(font, textValue, fs, w){
+  const out = [];
+  for(const ln of String(textValue || '').split('\n')){
+    let cur = '';
+    for(const ch of ln){
+      if(cur && font.widthOfTextAtSize(cur + ch, fs) > w){ out.push(cur); cur = ch; } else cur += ch;
+    }
+    out.push(cur);
+  }
+  return out;
+}
+// 複数行の入力欄で、折り返し後の行数が高さに収まる文字の大きさ
+function truckFitFontSize(font, textValue, w, h, max){
+  for(let fs = max; fs > 5; fs -= 0.5){
+    if(truckWrapLines(font, textValue, fs, w - 2).length * font.heightAtSize(fs) <= h) return fs;
+  }
+  return 5;
 }
 
 // ── OK：TRUCK会社ごとにPDF作成 → FAX（POFaxHelper）／ヘルパー無しはダウンロード ──
