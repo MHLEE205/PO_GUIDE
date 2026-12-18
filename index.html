@@ -331,27 +331,45 @@
   .zone-title{font-size:13px;font-weight:800;color:var(--text);margin-bottom:6px;letter-spacing:1px;}
   .zone-bkg{font-size:12px;color:var(--text2);font-family:var(--font-mono);margin-bottom:2px;}
   .zone-divider{height:0;border-top:4px solid var(--zone-divider);margin:12px 0;border-radius:2px;}
-  .truck-box{width:760px;max-height:92vh;overflow:auto;}
-  .truck-sec{font-size:12px;font-weight:800;color:var(--text);margin:12px 0 4px;}
-  .truck-tbl{width:100%;border-collapse:collapse;font-size:11.5px;}
-  .truck-tbl th,.truck-tbl td{border-bottom:1px solid var(--border);padding:3px 5px;text-align:left;color:var(--text);}
-  .truck-tbl th{color:var(--text2);font-weight:700;}
-  .truck-box label.truck-chk{display:block;font-size:12px;color:var(--text);font-weight:600;margin:3px 0;}
+  .truck-box{width:720px;max-height:92vh;overflow:auto;font-size:14px;padding:22px 26px;}
+  .truck-head{font-size:20px;font-weight:800;color:var(--text);letter-spacing:.5px;}
+  .truck-subhead{font-size:14px;color:var(--text);margin:4px 0 10px;}
+  .truck-excl{color:var(--text2);font-size:13px;}
+  .truck-sec{font-size:13px;font-weight:800;color:var(--text2);margin:16px 0 6px;letter-spacing:1px;}
+  .truck-cards{display:flex;flex-direction:column;gap:10px;}
+  .truck-card{border:2px solid var(--zone-truck-border);background:var(--zone-truck-bg);border-radius:10px;padding:10px 14px;}
+  .truck-card.off{opacity:.6;border-style:dashed;}
+  .truck-card-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;font-size:16px;font-weight:800;color:var(--text);margin:0 0 6px;}
+  .truck-fax{font-family:var(--font-mono);font-size:15px;}
+  .truck-order{margin-left:auto;font-size:12px;font-weight:800;color:#fff;background:var(--truck-btn-bg, #b45f06);border-radius:10px;padding:2px 10px;}
+  .truck-card-note{margin:-2px 0 6px;}
+  .ce-box label.truck-prow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14.5px;font-weight:400;color:var(--text);padding:4px 0;margin:0;cursor:pointer;}
+  .truck-prow input[type=checkbox]{width:17px;height:17px;margin:0;}
+  .truck-pname{font-weight:700;min-width:120px;}
+  .truck-pitems{color:var(--text);}
   .truck-box input[type=checkbox]{width:auto;margin-right:4px;}
   .truck-unreg{color:#e05252;font-weight:700;}
-  .truck-inco-blank{font-size:10.5px;color:var(--warn);font-weight:700;}
-  .truck-fixed{font-size:12px;color:var(--text2);margin:3px 0;}
-  .truck-fixed.on{color:var(--text);font-weight:700;}
-  .truck-warn{font-size:11.5px;margin:6px 0;}
-  .truck-note-warn{font-size:11.5px;color:var(--warn);margin:4px 0;}
-  .truck-hint{font-size:11px;color:var(--text2);}
-  .truck-cmt{margin:6px 0 10px;}
-  .truck-cmt-head{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);margin-bottom:3px;flex-wrap:wrap;}
-  .truck-bold{font-weight:900;padding:1px 8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:4px;cursor:pointer;}
-  .truck-regen{font-size:11px;padding:2px 8px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);border-radius:4px;cursor:pointer;margin-left:auto;}
-  .truck-cmt textarea{width:100%;box-sizing:border-box;font-size:12.5px;line-height:1.5;font-family:var(--font-main);background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;resize:vertical;}
-  .truck-ok{background:#2e7d32 !important;}
-  .truck-cols{font-size:10px;color:var(--text2);margin-top:10px;word-break:break-all;}
+  .truck-inco-blank{font-size:12px;color:var(--warn);font-weight:700;}
+  .truck-fixed{color:var(--text2);}
+  .truck-fixed.on{color:var(--text);}
+  .truck-warn{font-size:13px;margin:8px 0;}
+  .truck-note-warn{font-size:12.5px;color:var(--warn);margin:6px 0;}
+  .truck-multi{margin-top:6px;}
+  .truck-hint{font-size:12.5px;color:var(--text2);font-weight:400;}
+  .truck-tabs{display:flex;gap:4px;margin-bottom:-1px;}
+  .truck-tab{font-size:13.5px;font-weight:700;padding:6px 14px;border:1px solid var(--border);border-bottom:none;border-radius:8px 8px 0 0;background:var(--surface2);color:var(--text2);cursor:pointer;}
+  .truck-tab.on{background:var(--zone-truck-bg);color:var(--text);border-color:var(--zone-truck-border);}
+  .truck-cmt{margin:0 0 8px;}
+  .truck-cmt-head{display:flex;align-items:center;gap:6px;margin:6px 0 4px;}
+  .truck-cmt-tools{margin-left:auto;display:flex;gap:6px;}
+  .truck-bold,.truck-regen{font-size:14px;font-weight:900;width:32px;height:28px;padding:0;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:6px;cursor:pointer;}
+  .truck-cmt textarea{width:100%;box-sizing:border-box;font-size:14px;line-height:1.6;font-family:var(--font-main);background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px;resize:vertical;}
+  .truck-actions{display:flex;align-items:center;gap:14px;margin-top:14px;}
+  .truck-ok{background:var(--truck-btn-bg, #b45f06) !important;color:#fff !important;font-size:16px !important;font-weight:800;padding:12px 24px !important;border-radius:8px !important;flex:1;}
+  .truck-ok:disabled{opacity:.45;cursor:not-allowed;}
+  .truck-cancel{font-size:13px !important;padding:8px 14px !important;}
+  .truck-cols{font-size:11px;color:var(--text2);margin-top:12px;word-break:break-all;}
+  .truck-cols summary{cursor:pointer;}
   .truck-result{margin-top:8px;}
   .truck-out{border:1px solid var(--fax-border, var(--border));border-radius:6px;padding:8px 10px;margin-bottom:6px;font-size:12px;}
   .truck-fax-btn{background:var(--accent2);color:#fff;padding:7px 14px;font-weight:800;border-radius:6px;margin:6px 6px 0 0;}
@@ -965,7 +983,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.36',
+  version:     '1.37',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3892,57 +3910,91 @@ function renderTruckDialog(){
   refreshTruckComments(false);
   const h = s => escapeXmlText(s == null ? '' : String(s));
   const selGroups = st.groups.filter(g => g.checked && g.truck);
-  const multi = [...new Set(selGroups.map(g => g.truck))];
   const unreg = st.groups.filter(g => !g.truck);
   const checkedTrucks = st.trucks.filter(t => t.checked);
   const sum = rows => {
     const m = {};
     rows.forEach(r => { const k = r.item || '—'; m[k] = (m[k] || 0) + 1; });
-    return Object.entries(m).map(([k, n]) => `${k}×${n}`).join(' / ');
+    return Object.entries(m).map(([k, n]) => `${h(k)} × ${n}本`).join('　');
+  };
+  // v1.37: 画面をシンプルに（①送り先カード ②コメント ③大きいOK）。機能・データ・PDFは従来どおり
+  const pkName = g => {
+    const code = String(g.code || '').trim(), name = String(g.name || '').trim();
+    if(!name) return h(code || '—');
+    if(!code || truckNorm(code) === truckNorm(name)) return h(name);
+    return `${h(name)} <span class="truck-hint">(${h(code)})</span>`;
   };
   const warn = [];
   if(!st.tentoCount) warn.push(`<div class="error-box truck-warn">⚠️ この BKG には 店頭 のコンテナがありません（TRUCK 依頼不要）</div>`);
-  if(multi.length > 1) warn.push(`<div class="error-box truck-warn">⚠️ 選択中のパッカーが複数のトラック会社に分かれています。それぞれのPDFを別々に作成します（各社には担当パッカーの行だけを載せます）。<br>${
-    selGroups.filter(g => g.truck).map(g => `・${h(g.name || g.code)}（${h(g.code || '?')}）→ ${h(g.truck)}`).join('<br>')}</div>`);
-  if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ マスター未登録のパッカー：${unreg.map(g => h(g.name || g.code)).join('、')} — 今回の依頼には入りません。${h(TRUCK_EXCEL_NAME)} に登録してください（M_TRUCK シート B列）。</div>`);
+  if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ <span class="truck-unreg">マスター未登録</span>：${unreg.map(g => h(g.name || g.code)).join('、')} — 今回の依頼には入りません。${h(TRUCK_EXCEL_NAME)} に登録してください（M_TRUCK シート B列）</div>`);
   (st.data.warns || []).forEach(w => warn.push(`<div class="truck-note-warn">⚠️ ${h(w)}</div>`));
-  const commentsHtml = checkedTrucks.map(t => {
-    const i = st.trucks.indexOf(t);
-    const c = st.comments[t.name] || { text: '' };
-    return `<div class="truck-cmt">
-      <div class="truck-cmt-head"><strong>${h(t.name)} 御中</strong>
-        <button type="button" class="truck-bold" title="選択した文字を太字（**で囲む）" onmousedown="event.preventDefault()" onclick="truckBold(${i})">B</button>
-        <span class="truck-hint">← 太字（文字を選択して押す・PDFにも反映）</span>
-        <button type="button" class="truck-regen" onclick="truckRegen(${i})">🔄 自動作成に戻す</button>
-        <span class="truck-hint">${truckRowsFor(t.name).length}本</span></div>
-      <textarea id="truckCmt${i}" rows="12" oninput="truckCmtInput(${i}, this.value)">${h(c.text)}</textarea>
+  // 送り先カード: このBKGのパッカーが当たるTRUCK会社だけ（マスターの他社は出さない）
+  const cardTrucks = st.trucks.filter(t => st.groups.some(g => g.truck === t.name));
+  const order = checkedTrucks.map(t => t.name);
+  const cardsHtml = cardTrucks.map(t => {
+    const no = order.indexOf(t.name);
+    const rows = st.groups.map((g, i) => g.truck !== t.name ? '' : `<label class="truck-prow">
+        <input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)">
+        <span class="truck-pname">${pkName(g)}</span>
+        <span class="truck-pitems">${sum(g.rows)}</span>
+        ${g.blank ? '<span class="truck-inco-blank">渡し条件 未入力 (COMPASS)</span>' : ''}
+      </label>`).join('');
+    return `<div class="truck-card ${t.checked ? '' : 'off'}">
+      <div class="truck-card-head truck-fixed ${t.checked ? 'on' : ''}">
+        <span>${h(t.name)}</span><span class="truck-fax">FAX ${h(t.fax || '（未登録）')}</span>
+        ${order.length > 1 && no >= 0 ? `<span class="truck-order">${no + 1}枚目</span>` : ''}
+        ${t.checked ? '' : '<span class="truck-hint">（チェックなし・送りません）</span>'}
+      </div>
+      ${t.note ? `<div class="truck-hint truck-card-note">${h(t.note)}</div>` : ''}
+      ${rows}
     </div>`;
-  }).join('') || '<div class="truck-hint">パッカーを選ぶと、担当のTRUCK会社ごとにコメントが自動作成されます。</div>';
+  }).join('');
+  const tab = order.includes(st.cmtTab) ? st.cmtTab : order[0];
+  st.cmtTab = tab;
+  const commentsHtml = checkedTrucks.length ? `
+    ${checkedTrucks.length > 1 ? `<div class="truck-tabs">${checkedTrucks.map(t => `<button type="button" class="truck-tab ${t.name === tab ? 'on' : ''}" onclick="truckCmtTab(this, ${JSON.stringify(t.name).replace(/"/g, '&quot;')})">${h(t.name)}</button>`).join('')}</div>` : ''}
+    ${checkedTrucks.map(t => {
+      const i = st.trucks.indexOf(t);
+      const c = st.comments[t.name] || { text: '' };
+      return `<div class="truck-cmt" data-truck="${h(t.name)}" ${t.name === tab ? '' : 'hidden'}>
+        <div class="truck-cmt-head"><span class="truck-hint">${h(t.name)} 御中 ・ ${truckRowsFor(t.name).length}本</span>
+          <span class="truck-cmt-tools">
+            <button type="button" class="truck-bold" title="太字：文字を選択して押す（画面のみ・PDFでは太字になりません）" onmousedown="event.preventDefault()" onclick="truckBold(${i})">B</button>
+            <button type="button" class="truck-regen" title="自動作成に戻す（手で直した内容は消えます）" onclick="truckRegen(${i})">↺</button>
+          </span></div>
+        <textarea id="truckCmt${i}" rows="11" oninput="truckCmtInput(${i}, this.value)">${h(c.text)}</textarea>
+      </div>`;
+    }).join('')}` : '<div class="truck-hint">パッカーにチェックを入れると、TRUCK会社ごとにコメントが自動作成されます。</div>';
   const colsNote = Object.entries(st.data.cols || {}).map(([k, v]) => `${h(k)}: ${h(v)}`).join(' ／ ');
+  if(colsNote && st._colsLogged !== colsNote){ console.info('TRUCK: COMPASS列 —', Object.entries(st.data.cols || {}).map(([k, v]) => `${k}: ${v}`).join(' / ')); st._colsLogged = colsNote; }
+  const okLabel = checkedTrucks.length > 1 ? `✅ PDF作成・FAX（${checkedTrucks.length}社・順番に）`
+    : `✅ PDF作成・FAX${checkedTrucks.length ? '（' + h(checkedTrucks[0].name) + '）' : ''}`;
+  const excl = [st.portCount ? `港 ${st.portCount}本は対象外` : '', st.otherVals.length ? '渡し条件「' + h(st.otherVals.join('」「')) + '」も対象外' : ''].filter(Boolean).join('・');
   ov.innerHTML = `<div class="ce-box truck-box" role="dialog" aria-label="TRUCK ドレージ依頼">
-    <h3>🚚 TRUCK ドレージ依頼 — BKG ${h(st.ctx.bkgNo)}${st.ctx.invoiceNo ? ' / INV ' + h(st.ctx.invoiceNo) : ''}</h3>
-    <div class="ce-sub">COMPASSの確定データで作成します（${h(st.ctx.polName)} → ${h(st.ctx.pod)}・${h(st.ctx.carrier)}）<br>
-      <strong>店頭のみ表示</strong>（港 ${st.portCount}本は対象外${st.otherVals.length ? '・渡し条件「' + h(st.otherVals.join('」「')) + '」も対象外' : ''}）</div>
+    <div class="truck-head">🚚 BKG ${h(st.ctx.bkgNo)}${st.ctx.invoiceNo ? ' ／ INV ' + h(st.ctx.invoiceNo) : ''}</div>
+    <div class="truck-subhead">${h(st.ctx.polName || st.ctx.pol)} → ${h(st.ctx.pod)}${st.ctx.vessel ? ' ・ ' + h(st.ctx.vessel) : ''} ・ 店頭 ${st.tentoCount}本
+      ${excl ? `<span class="truck-excl">（${excl}）</span>` : ''}</div>
     ${warn.join('')}
-    <div class="truck-sec">① パッカー</div>
-    <table class="truck-tbl"><thead><tr><th></th><th>コード</th><th>パッカー</th><th>アイテム</th><th>本数</th><th>TRUCK会社</th></tr></thead><tbody>
-    ${st.groups.map((g, i) => `<tr>
-      <td>${g.truck ? `<input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)">` : '<input type="checkbox" disabled title="マスター未登録のため依頼できません">'}</td>
-      <td>${h(g.code || '—')}</td><td>${h(g.name || '—')}${g.blank ? '<div class="truck-inco-blank">渡し条件 未入力 (COMPASS)</div>' : ''}</td><td>${h(sum(g.rows))}</td><td style="text-align:right;">${g.rows.length}</td>
-      <td>${g.truck ? '→ ' + h(g.truck) : `<span class="truck-unreg">マスター未登録</span><div class="truck-hint">${h(TRUCK_EXCEL_NAME)} に登録してください</div>`}</td></tr>`).join('') || '<tr><td colspan="6">（コンテナ情報なし）</td></tr>'}
-    </tbody></table>
-    <div class="truck-sec">② TRUCK会社（パッカーから自動・固定）</div>
-    ${/* v1.31: TRUCK会社のチェック（truckToggleTruck）は画面から外した。関数は残す */''}
-    ${st.trucks.map(t => `<div class="truck-fixed ${t.checked ? 'on' : ''}">${t.checked ? '✅' : '—'} ${h(t.name)}　<span class="truck-hint">担当: ${h(t.packers.join('・') || '—')}　FAX: ${h(t.fax || '（未登録）')}${t.note ? '　(' + h(t.note) + ')' : ''}${t.checked ? '' : '　（今回は対象外）'}</span></div>`).join('')}
-    <div class="truck-sec">③ コメント（ドレージ依頼内容）</div>
+    <div class="truck-sec">送り先</div>
+    ${cardsHtml ? `<div class="truck-cards">${cardsHtml}</div>` : '<div class="truck-hint">（送り先なし）</div>'}
+    ${order.length > 1 ? `<div class="truck-multi truck-hint">${order.length}社に分けてPDFを作成します（各社には担当パッカーの行だけ）。FAXは1社ずつ順番に。</div>` : ''}
+    <div class="truck-sec">コメント</div>
     ${commentsHtml}
     <div class="ce-msg" id="truckMsg"></div>
-    <div class="ce-actions">
-      <button class="ce-cancel" type="button" onclick="closeTruckDialog()">キャンセル</button>
-      <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${st.tentoCount && checkedTrucks.length && selGroups.length ? '' : 'disabled'}>✅ OK（PDF作成・FAX）</button>
+    <div class="truck-actions">
+      <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${st.tentoCount && checkedTrucks.length && selGroups.length ? '' : 'disabled'}>${okLabel}</button>
+      <button class="ce-cancel truck-cancel" type="button" onclick="closeTruckDialog()">キャンセル</button>
     </div>
-    ${colsNote ? `<div class="truck-cols">COMPASS列 — ${colsNote}</div>` : ''}
+    <details class="truck-cols"><summary>詳細</summary>COMPASSの確定データで作成します（${h(st.ctx.carrier)}）${colsNote ? `<br>COMPASS列 — ${colsNote}` : ''}</details>
   </div>`;
+}
+// コメントのタブ切替（再描画しない：入力中の内容はそのまま）
+function truckCmtTab(btn, name){
+  if(!_truckDlg) return;
+  _truckDlg.cmtTab = name;
+  const box = btn.closest('.truck-box');
+  box.querySelectorAll('.truck-tab').forEach(b => b.classList.toggle('on', b === btn));
+  box.querySelectorAll('.truck-cmt').forEach(d => { d.hidden = d.dataset.truck !== name; });
 }
 function truckTogglePacker(i, on){ _truckDlg.groups[i].checked = on; renderTruckDialog(); }
 function truckToggleTruck(i, on){ _truckDlg.trucks[i].checked = on; renderTruckDialog(); }
