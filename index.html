@@ -319,6 +319,8 @@
   .truck-box label.truck-chk{display:block;font-size:12px;color:var(--text);font-weight:600;margin:3px 0;}
   .truck-box input[type=checkbox]{width:auto;margin-right:4px;}
   .truck-unreg{color:#e05252;font-weight:700;}
+  .truck-fixed{font-size:12px;color:var(--text2);margin:3px 0;}
+  .truck-fixed.on{color:var(--text);font-weight:700;}
   .truck-warn{font-size:11.5px;margin:6px 0;}
   .truck-note-warn{font-size:11.5px;color:var(--warn);margin:4px 0;}
   .truck-hint{font-size:11px;color:var(--text2);}
@@ -942,7 +944,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.30',
+  version:     '1.31',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3793,11 +3795,12 @@ function openTruckDialogWith(ctx, data, master){
     if(!g){ g = { key: r.key, code: r.code, name: r.name, rows: [], checked: true }; groups.push(g); }
     g.rows.push(r);
   });
-  groups.forEach(g => { g.truck = truckForPacker(master.trucks, ctx.pol, g); });
-  const auto = new Set(groups.map(g => g.truck).filter(Boolean));
+  // TRUCK会社はパッカーから自動で決まる（固定・v1.31〜人は選ばない）。マスター未登録のパッカーは依頼に入れない
+  groups.forEach(g => { g.truck = truckForPacker(master.trucks, ctx.pol, g); if(!g.truck) g.checked = false; });
   _truckDlg = { ctx, data, master, groups,
-    trucks: master.trucks.map(t => ({ ...t, checked: auto.has(t.name) })),
+    trucks: master.trucks.map(t => ({ ...t, checked: false })),
     comments: {} };
+  syncTruckTargets();
   let ov = document.getElementById('truckOverlay');
   if(!ov){
     ov = document.createElement('div');
@@ -3811,17 +3814,15 @@ function closeTruckDialog(){
   const ov = document.getElementById('truckOverlay');
   if(ov){ ov.hidden = true; ov.innerHTML = ''; }
 }
-// このTRUCK会社に出すコンテナ行（元ツールと同じ：複数社を選んだ時は担当パッカーの行だけ）
-function truckRowsFor(truckName){
+// 対象のTRUCK会社 = チェックしたパッカーが属する会社だけ（自動・固定）
+function syncTruckTargets(){
   const st = _truckDlg;
-  const sel = st.groups.filter(g => g.checked);
-  const selRows = sel.flatMap(g => g.rows);
-  const checked = st.trucks.filter(t => t.checked);
-  if(checked.length > 1 && sel.some(g => g.truck)){
-    const mine = sel.filter(g => g.truck === truckName).flatMap(g => g.rows);
-    return mine.length ? mine : selRows;
-  }
-  return selRows;
+  const on = new Set(st.groups.filter(g => g.checked && g.truck).map(g => g.truck));
+  st.trucks.forEach(t => { t.checked = on.has(t.name); });
+}
+// このTRUCK会社に出すコンテナ行 = その会社の担当パッカー（チェックしたもの）の行だけ
+function truckRowsFor(truckName){
+  return _truckDlg.groups.filter(g => g.checked && g.truck === truckName).flatMap(g => g.rows);
 }
 // 未編集のコメントだけ作り直す（手で直したものはそのまま）
 function refreshTruckComments(force){
@@ -3835,11 +3836,12 @@ function renderTruckDialog(){
   const st = _truckDlg;
   const ov = document.getElementById('truckOverlay');
   if(!st || !ov) return;
+  syncTruckTargets();
   refreshTruckComments(false);
   const h = s => escapeXmlText(s == null ? '' : String(s));
-  const selGroups = st.groups.filter(g => g.checked);
-  const multi = [...new Set(selGroups.map(g => g.truck).filter(Boolean))];
-  const unreg = selGroups.filter(g => !g.truck);
+  const selGroups = st.groups.filter(g => g.checked && g.truck);
+  const multi = [...new Set(selGroups.map(g => g.truck))];
+  const unreg = st.groups.filter(g => !g.truck);
   const checkedTrucks = st.trucks.filter(t => t.checked);
   const sum = rows => {
     const m = {};
@@ -3849,8 +3851,7 @@ function renderTruckDialog(){
   const warn = [];
   if(multi.length > 1) warn.push(`<div class="error-box truck-warn">⚠️ 選択中のパッカーが複数のトラック会社に分かれています。それぞれのPDFを別々に作成します（各社には担当パッカーの行だけを載せます）。<br>${
     selGroups.filter(g => g.truck).map(g => `・${h(g.name || g.code)}（${h(g.code || '?')}）→ ${h(g.truck)}`).join('<br>')}</div>`);
-  if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ マスター未登録のパッカー：${unreg.map(g => h(g.name || g.code)).join('、')}（${h(TRUCK_EXCEL_NAME)} の B列に無いため自動選択されません）</div>`);
-  if(!multi.length && st.groups.length) warn.push(`<div class="truck-note-warn">⚠️ パッカーに対応するTRUCK会社がありません。TRUCK会社を手動で選んでください。</div>`);
+  if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ マスター未登録のパッカー：${unreg.map(g => h(g.name || g.code)).join('、')} — 今回の依頼には入りません。${h(TRUCK_EXCEL_NAME)} に登録してください（M_TRUCK シート B列）。</div>`);
   (st.data.warns || []).forEach(w => warn.push(`<div class="truck-note-warn">⚠️ ${h(w)}</div>`));
   const commentsHtml = checkedTrucks.map(t => {
     const i = st.trucks.indexOf(t);
@@ -3863,7 +3864,7 @@ function renderTruckDialog(){
         <span class="truck-hint">${truckRowsFor(t.name).length}本</span></div>
       <textarea id="truckCmt${i}" rows="12" oninput="truckCmtInput(${i}, this.value)">${h(c.text)}</textarea>
     </div>`;
-  }).join('') || '<div class="truck-hint">TRUCK会社を選ぶとコメントが自動作成されます。</div>';
+  }).join('') || '<div class="truck-hint">パッカーを選ぶと、担当のTRUCK会社ごとにコメントが自動作成されます。</div>';
   const colsNote = Object.entries(st.data.cols || {}).map(([k, v]) => `${h(k)}: ${h(v)}`).join(' ／ ');
   ov.innerHTML = `<div class="ce-box truck-box" role="dialog" aria-label="TRUCK ドレージ依頼">
     <h3>🚚 TRUCK ドレージ依頼 — BKG ${h(st.ctx.bkgNo)}${st.ctx.invoiceNo ? ' / INV ' + h(st.ctx.invoiceNo) : ''}</h3>
@@ -3872,13 +3873,13 @@ function renderTruckDialog(){
     <div class="truck-sec">① パッカー</div>
     <table class="truck-tbl"><thead><tr><th></th><th>コード</th><th>パッカー</th><th>アイテム</th><th>本数</th><th>TRUCK会社</th></tr></thead><tbody>
     ${st.groups.map((g, i) => `<tr>
-      <td><input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)"></td>
+      <td>${g.truck ? `<input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)">` : '<input type="checkbox" disabled title="マスター未登録のため依頼できません">'}</td>
       <td>${h(g.code || '—')}</td><td>${h(g.name || '—')}</td><td>${h(sum(g.rows))}</td><td style="text-align:right;">${g.rows.length}</td>
-      <td>${g.truck ? h(g.truck) : '<span class="truck-unreg">マスター未登録</span>'}</td></tr>`).join('') || '<tr><td colspan="6">（コンテナ情報なし）</td></tr>'}
+      <td>${g.truck ? '→ ' + h(g.truck) : `<span class="truck-unreg">マスター未登録</span><div class="truck-hint">${h(TRUCK_EXCEL_NAME)} に登録してください</div>`}</td></tr>`).join('') || '<tr><td colspan="6">（コンテナ情報なし）</td></tr>'}
     </tbody></table>
-    <div class="truck-sec">② TRUCK会社（複数可）</div>
-    ${st.trucks.map((t, i) => `<label class="truck-chk"><input type="checkbox" ${t.checked ? 'checked' : ''} onchange="truckToggleTruck(${i}, this.checked)">
-      ${h(t.name)}　<span class="truck-hint">FAX: ${h(t.fax || '（未登録）')}${t.note ? '　(' + h(t.note) + ')' : ''}</span></label>`).join('')}
+    <div class="truck-sec">② TRUCK会社（パッカーから自動・固定）</div>
+    ${/* v1.31: TRUCK会社のチェック（truckToggleTruck）は画面から外した。関数は残す */''}
+    ${st.trucks.map(t => `<div class="truck-fixed ${t.checked ? 'on' : ''}">${t.checked ? '✅' : '—'} ${h(t.name)}　<span class="truck-hint">担当: ${h(t.packers.join('・') || '—')}　FAX: ${h(t.fax || '（未登録）')}${t.note ? '　(' + h(t.note) + ')' : ''}${t.checked ? '' : '　（今回は対象外）'}</span></div>`).join('')}
     <div class="truck-sec">③ コメント（ドレージ依頼内容）</div>
     ${commentsHtml}
     <div class="ce-msg" id="truckMsg"></div>
