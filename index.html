@@ -381,9 +381,17 @@
   .truck-cols{font-size:11px;color:var(--text2);margin-top:12px;word-break:break-all;}
   .truck-cols summary{cursor:pointer;}
   .truck-result{margin-top:8px;}
-  .truck-out{border:1px solid var(--fax-border, var(--border));border-radius:6px;padding:8px 10px;margin-bottom:6px;font-size:12px;}
-  .truck-fax-btn{background:var(--accent2);color:#fff;padding:7px 14px;font-weight:800;border-radius:6px;margin:6px 6px 0 0;}
-  .truck-dl-btn{background:var(--surface2);color:var(--text2);padding:7px 12px;border-radius:6px;margin-top:6px;}
+  .truck-out{border:2px solid var(--zone-truck-border);background:var(--surface);border-radius:10px;padding:12px 16px;margin-bottom:10px;font-size:14px;color:var(--text);}
+  .truck-res-order{font-size:13px;font-weight:800;color:var(--text);margin:4px 0 8px;}
+  .truck-res-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:16px;font-weight:800;}
+  .truck-res-file{font-size:12px;color:var(--text2);font-family:var(--font-mono);margin:2px 0 6px;cursor:help;width:max-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+  .truck-steps{margin:6px 0 8px;padding-left:0;list-style:none;counter-reset:tstep;font-size:14px;line-height:1.9;}
+  .truck-steps li{counter-increment:tstep;}
+  .truck-steps li::before{content:counter(tstep);display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:8px;border-radius:50%;background:var(--truck-btn-bg, #b45f06);color:#fff;font-size:12px;font-weight:800;}
+  .truck-steps kbd{font-family:var(--font-mono);font-size:12px;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--surface2);}
+  .truck-res-nohelper{font-size:14px;font-weight:700;color:var(--warn);margin:6px 0 8px;}
+  .truck-fax-btn{background:var(--truck-btn-bg, #b45f06);color:#fff;padding:10px 20px;font-size:15px;font-weight:800;border-radius:8px;margin:4px 8px 0 0;}
+  .truck-dl-btn{background:var(--surface2);color:var(--text2);padding:5px 10px;font-size:12px;border-radius:6px;margin-top:6px;}
 
   /* ── Table ── */
   .ref-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;}
@@ -993,7 +1001,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.39',
+  version:     '1.40',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4545,21 +4553,29 @@ function renderTruckResult(helperOk){
   const el = document.getElementById('truckResult');
   if(!el) return;
   const h = s => escapeXmlText(s == null ? '' : String(s));
+  const multi = _truckOutputs.length > 1;
+  // v1.40: 会社ごとに短い1箱（宛先・ファイル名・3ステップ・ボタン）。ボタンの動きは従来どおり
   el.innerHTML = `<div class="truck-result">
+    ${multi ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
     ${_truckOutputs.map((o, i) => `<div class="truck-out">
-      <div><strong>📄 ${h(o.filename)}</strong>（${h(o.truck)} 御中・${o.count}本）　FAX: <strong>${h(o.numbers.join(' / ') || '（未登録）')}</strong></div>
-      ${!o.numbers.length ? `<div class="truck-note-warn">⚠️ ${h(o.truck)} のFAX番号が未登録です（${h(TRUCK_EXCEL_NAME)} の D列）。</div>` : ''}
+      <div class="truck-res-head">📄 ${h(o.truck)} 御中 ・ ${o.count}本 ・ FAX ${h(o.numbers.join(' / ') || '（未登録）')}
+        ${multi ? `<span class="truck-order">${i + 1}枚目</span>` : ''}</div>
+      <div class="truck-res-file" title="${h(o.savedPath || o.filename)}">${h(o.filename)}</div>
+      ${!o.numbers.length ? `<div class="truck-note-warn">⚠️ FAX番号が未登録です（${h(TRUCK_EXCEL_NAME)} の D列）</div>` : ''}
       ${o.docId
-        ? `<div class="truck-hint">📝 PDFを保存して${o.openedInApp ? '開きました' : '保存しました（自動で開けなかったため、下記ファイルを開いてください）'}：<code>${h(o.savedPath || '')}</code><br>
-           内容を確認し、修正する場合はPDFの画面で修正して保存（Ctrl+S）してから、確認ウィンドウまたは下のボタンで「確認完了 → FAX画面を開く」を押してください。<strong>送信開始はFAX画面で押してください。</strong></div>
+        ? `${o.openedInApp ? '' : `<div class="truck-note-warn">⚠️ PDFを自動で開けませんでした — 保存先のファイルを開いてください（ファイル名にマウスで保存先を表示）</div>`}
+           <ol class="truck-steps">
+             <li>PDFで確認・修正 → <kbd>Ctrl+S</kbd> で保存</li>
+             <li>「確認完了 → FAX画面を開く」</li>
+             <li>FAX画面で<strong>【送信開始】</strong></li>
+           </ol>
            ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}`
-        : `<div class="truck-hint">⬇️ PDFをダウンロードしました。</div>
-           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">📠 FAXで送信（印刷ダイアログを開く）</button>`}
+        : `<div class="truck-res-nohelper">${helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください</div>
+           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">🖨️ 印刷してFAX</button>`}
       <button class="btn truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>
       <div class="truck-hint" id="truckFaxStatus${i}"></div>
     </div>`).join('')}
-    ${helperOk ? '' : `<div class="truck-hint">💡 FAX自動入力ツール（POFaxHelper）を起動しておくと、FAX番号・宛先名の入力まで自動化できます。
-      <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ。ダウンロード後に実行すると常駐し、次回からWindows起動時に自動起動します）</div>`}
+    ${helperOk ? '' : `<div class="truck-hint">💡 POFaxHelper を入れるとFAX番号の入力まで自動 — <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ）</div>`}
   </div>`;
 }
 async function truckSendFax(i, btnEl){
