@@ -319,6 +319,7 @@
   .truck-box label.truck-chk{display:block;font-size:12px;color:var(--text);font-weight:600;margin:3px 0;}
   .truck-box input[type=checkbox]{width:auto;margin-right:4px;}
   .truck-unreg{color:#e05252;font-weight:700;}
+  .truck-inco-blank{font-size:10.5px;color:var(--warn);font-weight:700;}
   .truck-fixed{font-size:12px;color:var(--text2);margin:3px 0;}
   .truck-fixed.on{color:var(--text);font-weight:700;}
   .truck-warn{font-size:11.5px;margin:6px 0;}
@@ -944,7 +945,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.32',
+  version:     '1.33',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3588,9 +3589,11 @@ async function fetchTruckData(b){
       code: code.value, name: packerName,
       item: it.value || truckFv(c, '_crcf9_item_id_value') || '',
       type: String(c.crcf9_type || '').trim(),
-      van: c.crcf9_work_date ? String(c.crcf9_work_date).substring(0, 10) : ''
+      van: c.crcf9_work_date ? String(c.crcf9_work_date).substring(0, 10) : '',
+      inco: String(c.crcf9_incoterms == null ? '' : (truckFv(c, 'crcf9_incoterms') || c.crcf9_incoterms)).trim() // 渡し条件（港 / 店頭 / 店頭渡(他社通関)）
     };
   });
+  note('渡し条件', cis.some(c => c.crcf9_incoterms != null) ? 'crcf9_container_informations.crcf9_incoterms' : '');
   if(!cis.length) warns.push('このブッキングのコンテナ情報（crcf9_container_informations）がありません');
   else if(!rows.some(r => r.code || r.name)) warns.push('コンテナ情報からパッカー（購買契約→購買元）を取得できませんでした');
   const eta = b06Date(bkg.cr49f_eta);
@@ -3788,16 +3791,31 @@ async function openTruckDialog(btnEl){
   }
 }
 // 画面を開く（テストでは偽のCOMPASS応答・マスターで直接呼ぶ）
+// 渡し条件（コンテナ単位）: 店頭で始まる値 → 対象 / 港 → 対象外（どこにも出さない） / 空 → 未入力（表示するが初期はチェックなし）
+function truckIncoClass(inco){
+  const v = String(inco || '').trim();
+  if(!v) return 'blank';
+  if(v.startsWith('店頭')) return 'tento';
+  if(v.startsWith('港')) return 'port';
+  return 'other';
+}
 function openTruckDialogWith(ctx, data, master){
   const groups = [];
+  const portCount = data.rows.filter(r => truckIncoClass(r.inco) === 'port').length;
+  const otherVals = [...new Set(data.rows.filter(r => truckIncoClass(r.inco) === 'other').map(r => r.inco))];
   data.rows.forEach(r => {
-    let g = groups.find(x => x.key === r.key);
-    if(!g){ g = { key: r.key, code: r.code, name: r.name, rows: [], checked: true }; groups.push(g); }
+    const cls = truckIncoClass(r.inco);
+    if(cls === 'port' || cls === 'other') return; // 港（とそれ以外の値）は TRUCK 対象外
+    const blank = cls === 'blank';
+    const gk = r.key + (blank ? '|blank' : '');   // 同じパッカーでも渡し条件 未入力の行は別の行にする
+    let g = groups.find(x => x.gkey === gk);
+    if(!g){ g = { gkey: gk, key: r.key, code: r.code, name: r.name, rows: [], checked: !blank, blank }; groups.push(g); }
     g.rows.push(r);
   });
   // TRUCK会社はパッカーから自動で決まる（固定・v1.31〜人は選ばない）。マスター未登録のパッカーは依頼に入れない
   groups.forEach(g => { g.truck = truckForPacker(master.trucks, ctx.pol, g); if(!g.truck) g.checked = false; });
-  _truckDlg = { ctx, data, master, groups,
+  const tentoCount = data.rows.filter(r => truckIncoClass(r.inco) === 'tento').length;
+  _truckDlg = { ctx, data, master, groups, portCount, tentoCount, otherVals,
     trucks: master.trucks.map(t => ({ ...t, checked: false })),
     comments: {} };
   syncTruckTargets();
@@ -3849,6 +3867,7 @@ function renderTruckDialog(){
     return Object.entries(m).map(([k, n]) => `${k}×${n}`).join(' / ');
   };
   const warn = [];
+  if(!st.tentoCount) warn.push(`<div class="error-box truck-warn">⚠️ この BKG には 店頭 のコンテナがありません（TRUCK 依頼不要）</div>`);
   if(multi.length > 1) warn.push(`<div class="error-box truck-warn">⚠️ 選択中のパッカーが複数のトラック会社に分かれています。それぞれのPDFを別々に作成します（各社には担当パッカーの行だけを載せます）。<br>${
     selGroups.filter(g => g.truck).map(g => `・${h(g.name || g.code)}（${h(g.code || '?')}）→ ${h(g.truck)}`).join('<br>')}</div>`);
   if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ マスター未登録のパッカー：${unreg.map(g => h(g.name || g.code)).join('、')} — 今回の依頼には入りません。${h(TRUCK_EXCEL_NAME)} に登録してください（M_TRUCK シート B列）。</div>`);
@@ -3868,13 +3887,14 @@ function renderTruckDialog(){
   const colsNote = Object.entries(st.data.cols || {}).map(([k, v]) => `${h(k)}: ${h(v)}`).join(' ／ ');
   ov.innerHTML = `<div class="ce-box truck-box" role="dialog" aria-label="TRUCK ドレージ依頼">
     <h3>🚚 TRUCK ドレージ依頼 — BKG ${h(st.ctx.bkgNo)}${st.ctx.invoiceNo ? ' / INV ' + h(st.ctx.invoiceNo) : ''}</h3>
-    <div class="ce-sub">COMPASSの確定データで作成します（${h(st.ctx.polName)} → ${h(st.ctx.pod)}・${h(st.ctx.carrier)}）</div>
+    <div class="ce-sub">COMPASSの確定データで作成します（${h(st.ctx.polName)} → ${h(st.ctx.pod)}・${h(st.ctx.carrier)}）<br>
+      <strong>店頭のみ表示</strong>（港 ${st.portCount}本は対象外${st.otherVals.length ? '・渡し条件「' + h(st.otherVals.join('」「')) + '」も対象外' : ''}）</div>
     ${warn.join('')}
     <div class="truck-sec">① パッカー</div>
     <table class="truck-tbl"><thead><tr><th></th><th>コード</th><th>パッカー</th><th>アイテム</th><th>本数</th><th>TRUCK会社</th></tr></thead><tbody>
     ${st.groups.map((g, i) => `<tr>
       <td>${g.truck ? `<input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)">` : '<input type="checkbox" disabled title="マスター未登録のため依頼できません">'}</td>
-      <td>${h(g.code || '—')}</td><td>${h(g.name || '—')}</td><td>${h(sum(g.rows))}</td><td style="text-align:right;">${g.rows.length}</td>
+      <td>${h(g.code || '—')}</td><td>${h(g.name || '—')}${g.blank ? '<div class="truck-inco-blank">渡し条件 未入力 (COMPASS)</div>' : ''}</td><td>${h(sum(g.rows))}</td><td style="text-align:right;">${g.rows.length}</td>
       <td>${g.truck ? '→ ' + h(g.truck) : `<span class="truck-unreg">マスター未登録</span><div class="truck-hint">${h(TRUCK_EXCEL_NAME)} に登録してください</div>`}</td></tr>`).join('') || '<tr><td colspan="6">（コンテナ情報なし）</td></tr>'}
     </tbody></table>
     <div class="truck-sec">② TRUCK会社（パッカーから自動・固定）</div>
@@ -3885,7 +3905,7 @@ function renderTruckDialog(){
     <div class="ce-msg" id="truckMsg"></div>
     <div class="ce-actions">
       <button class="ce-cancel" type="button" onclick="closeTruckDialog()">キャンセル</button>
-      <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${checkedTrucks.length && selGroups.length ? '' : 'disabled'}>✅ OK（PDF作成・FAX）</button>
+      <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${st.tentoCount && checkedTrucks.length && selGroups.length ? '' : 'disabled'}>✅ OK（PDF作成・FAX）</button>
     </div>
     ${colsNote ? `<div class="truck-cols">COMPASS列 — ${colsNote}</div>` : ''}
   </div>`;
