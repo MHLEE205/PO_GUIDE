@@ -306,6 +306,33 @@
   .ce-msg{font-size:11px;margin-top:8px;}
   .ce-msg.error{color:#e05252;}
   .ce-msg.ok{color:#3cb371;}
+  /* 🚚 TRUCK ドレージ依頼（NAHA） */
+  .truck-btn-row{margin:8px 0 10px;}
+  .truck-btn{background:#2e7d32;color:#fff;padding:8px 16px;font-size:12.5px;font-weight:800;border-radius:6px;}
+  .truck-btn:disabled{background:var(--surface2);color:var(--text2);cursor:not-allowed;opacity:.8;}
+  .truck-btn-note{font-size:11px;color:var(--warn);margin-left:8px;font-weight:700;}
+  .truck-box{width:760px;max-height:92vh;overflow:auto;}
+  .truck-sec{font-size:12px;font-weight:800;color:var(--text);margin:12px 0 4px;}
+  .truck-tbl{width:100%;border-collapse:collapse;font-size:11.5px;}
+  .truck-tbl th,.truck-tbl td{border-bottom:1px solid var(--border);padding:3px 5px;text-align:left;color:var(--text);}
+  .truck-tbl th{color:var(--text2);font-weight:700;}
+  .truck-box label.truck-chk{display:block;font-size:12px;color:var(--text);font-weight:600;margin:3px 0;}
+  .truck-box input[type=checkbox]{width:auto;margin-right:4px;}
+  .truck-unreg{color:#e05252;font-weight:700;}
+  .truck-warn{font-size:11.5px;margin:6px 0;}
+  .truck-note-warn{font-size:11.5px;color:var(--warn);margin:4px 0;}
+  .truck-hint{font-size:11px;color:var(--text2);}
+  .truck-cmt{margin:6px 0 10px;}
+  .truck-cmt-head{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text);margin-bottom:3px;flex-wrap:wrap;}
+  .truck-bold{font-weight:900;padding:1px 8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:4px;cursor:pointer;}
+  .truck-regen{font-size:11px;padding:2px 8px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);border-radius:4px;cursor:pointer;margin-left:auto;}
+  .truck-cmt textarea{width:100%;box-sizing:border-box;font-size:12.5px;line-height:1.5;font-family:var(--font-main);background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;resize:vertical;}
+  .truck-ok{background:#2e7d32 !important;}
+  .truck-cols{font-size:10px;color:var(--text2);margin-top:10px;word-break:break-all;}
+  .truck-result{margin-top:8px;}
+  .truck-out{border:1px solid var(--fax-border, var(--border));border-radius:6px;padding:8px 10px;margin-bottom:6px;font-size:12px;}
+  .truck-fax-btn{background:var(--accent2);color:#fff;padding:7px 14px;font-weight:800;border-radius:6px;margin:6px 6px 0 0;}
+  .truck-dl-btn{background:var(--surface2);color:var(--text2);padding:7px 12px;border-radius:6px;margin-top:6px;}
 
   /* ── Table ── */
   .ref-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;}
@@ -915,8 +942,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.29',
-  date:        '2026-12-17',
+  version:     '1.30',
+  date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -1811,12 +1838,13 @@ async function parseYangmingTerminalTable(zip){
 
 // HTML(DOM)をhtml2canvasでラスタライズしPNG化 → pdf-libで1ページPDFに埋め込む
 // 日本語はpdf-lib標準フォントでは描画できないため、ブラウザ自身のフォント描画に任せてから画像として取り込む
-async function renderHtmlToPdf(html, widthPx){
+async function renderHtmlToPdf(html, widthPx, prepare){
   const container = document.createElement('div');
   container.style.cssText = `position:fixed;left:-99999px;top:0;width:${widthPx}px;background:#fff;`;
   container.innerHTML = html;
   document.body.appendChild(container);
   try {
+    if(prepare) prepare(container); // 描画前の調整（TRUCKのPDFで文字の大きさを枠に合わせる等）
     const canvas = await html2canvas(container, { scale:2, backgroundColor:'#ffffff' });
     const pngBytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
     const { PDFDocument } = PDFLib;
@@ -2946,6 +2974,7 @@ async function searchBkg(){
 
     await renderBkgResult({
       source:       'COMPASS',
+      bookingId:    bkg.cr49f_bookingid, // TRUCK ドレージ依頼でコンテナ情報等を読むため
       title:        `📋 COMPASS データ — ${bkgNo}`,
       bkgNo:        bkg.cr49f_booking_no || '',
       invoiceNo:    bkg.cr49f_invoice_no || '',
@@ -3045,6 +3074,8 @@ async function renderBkgResult(b){
 
   // ④ カードマッチング
   const matchedCards = highlightCards(carrierName, polName);
+  _truckBkg = b.source === 'COMPASS' && b.bookingId ? { ...b } : null; // TRUCK ドレージ依頼（NAHA）用
+  _truckOutputs = [];
 
   // ⑤ 結果表示
   const fmtDate = d => d ? d.substring(0,10).replace(/-/g,'/') : '—';
@@ -3064,7 +3095,8 @@ async function renderBkgResult(b){
       <div class="result-item"><div class="result-key">ETD</div><div class="result-val">${fmtDate(b.etd)}</div></div>
       <div class="result-item"><div class="result-key">搬入先CY</div><div class="result-val">${h(b.delivery||'—')}</div></div>
       <div class="result-item"><div class="result-key">本数</div><div class="result-val">${b.qtyHtml || h(containerQty || '—')}</div></div>
-    </div>`;
+    </div>
+    ${truckButtonHtml(b)}`;
 
   if(pickupDate){
     // 下部の「送信前に確認・修正」内のピックアップ希望日欄と重複するため非表示。
@@ -3427,6 +3459,653 @@ function calcPickupDate(cyOpenStr){
 function getDow(dateStr){
   const dows = ['日','月','火','水','木','金','土'];
   return dows[new Date(dateStr).getDay()];
+}
+
+// ════════════════════════════════════════════
+// 🚚 TRUCK ドレージ依頼（沖縄 NAHA・v1.30〜）
+// 旧 Booking Mail Sender（デスクトップのPythonツール）のTRUCK機能を移したもの。
+// ・データはすべてCOMPASS（確定本数で依頼する）。COMPASSに無いブッキング（B-06だけの結果）では使えない
+// ・TRUCK会社の自動チェックはパッカー基準（COMPASSのドレー欄は見ない：月末一括入力のため空のことが多い）
+// ・マスター: SharePoint ピックアップオーダー/NAHA TRUCK EXCEL.xlsx の M_TRUCK シート（位置で読む・元ツールと同じ）
+//     行1 見出し / 行2〜 TRUCK会社（A TRUCK・B 担当PACKER「;」区切り・C TEL・D FAX・E 備考・F〜H メール用）TRUCK名が空の行で終わり
+//     行6 見出し / 行7〜 コメント文面（A POL・B POD・C PACKER・D COMMENT）
+//   FAX番号・メールアドレス等はマスターにだけ置く（このファイルには書かない）
+// ・FAXはPOFaxHelperで番号・宛先名の入力まで。送信開始は必ず人が押す
+// ════════════════════════════════════════════
+const TRUCK_EXCEL_NAME = 'NAHA TRUCK EXCEL.xlsx';
+const TRUCK_SHEET_NAME = 'M_TRUCK';
+const TRUCK_ITEM_TRANS = { OCC:'段ボール', OMG:'雑誌', ONP:'新聞', SHREDDER:'シュレッダー', SHRREDER:'シュレッダー', SHREDDED:'シュレッダー' };
+const TRUCK_PACKER_ALIAS = { NAHA: { ISHIZAKA:'KUNIYOSHI' } }; // POLごとのパッカーコード読み替え（元ツールと同じ）
+const TRUCK_INDO_PODS = ['JAKARTA','SURABAYA'];               // VAN日ごとの作業日にする仕向地
+const TRUCK_WDAYS = ['日','月','火','水','木','金','土'];
+let _truckMaster = null;  // M_TRUCK の読み込み結果 { trucks, comments }
+let _truckBkg = null;     // 直近のCOMPASS検索結果（renderBkgResult で設定。B-06の結果ではnull）
+let _truckDlg = null;     // TRUCK画面の状態
+let _truckOutputs = [];   // 作成したPDF（TRUCK会社ごと）
+
+// 検索結果に出すボタン（POLがNAHAの時だけ）
+function truckButtonHtml(b){
+  if(portFromPol(b.polName) !== 'NAHA') return '';
+  const off = b.source !== 'COMPASS' || !b.bookingId;
+  return `<div class="truck-btn-row">
+    <button class="btn truck-btn" type="button" ${off ? 'disabled title="COMPASS登録後に依頼できます"' : 'onclick="openTruckDialog(this)"'}>🚚 TRUCK ドレージ依頼</button>
+    ${off ? '<span class="truck-btn-note">COMPASS登録後に依頼できます</span>' : ''}
+    <div id="truckResult"></div>
+  </div>`;
+}
+
+// ── マスター（NAHA TRUCK EXCEL.xlsx / M_TRUCK） ──
+async function loadTruckMaster(){
+  if(_truckMaster) return _truckMaster;
+  const item = await getSpItemByPath(TRUCK_EXCEL_NAME);
+  const bytes = await downloadFileBytes(item.parentReference?.driveId || SP_DRIVE_ID, item.id);
+  _truckMaster = await parseTruckMaster(bytes);
+  return _truckMaster;
+}
+async function parseTruckMaster(bytes){
+  const zip = await JSZip.loadAsync(bytes);
+  const path = await xlsxSheetPath(zip, TRUCK_SHEET_NAME);
+  if(!path) throw new Error(`${TRUCK_EXCEL_NAME} に「${TRUCK_SHEET_NAME}」シートがありません`);
+  const rows = await parseXlsxSheetWithLinks(zip, path);
+  const raw  = (r, c) => String(((rows[r] || {})[c] || {}).text || '').replace(/\r\n?/g, '\n').replace(/[\t ]+$/gm, ''); // 行末のタブ・空白は除く
+  const cell = (r, c) => webTrim(raw(r, c));
+  const trucks = [];
+  for(let r = 2; r <= 5; r++){ // 行6は文面の見出し
+    const name = cell(r, 'A');
+    if(!name) break;
+    trucks.push({ name, packers: cell(r, 'B').split(';').map(s => webTrim(s).toUpperCase()).filter(Boolean),
+      tel: cell(r, 'C'), fax: cell(r, 'D'), note: cell(r, 'E') });
+  }
+  const comments = [];
+  const maxRow = Math.max(0, ...Object.keys(rows).map(Number));
+  for(let r = 7; r <= maxRow; r++){
+    const t = { pol: cell(r, 'A'), pod: cell(r, 'B'), packer: cell(r, 'C'), comment: raw(r, 'D').trim() };
+    if(t.pol || t.pod || t.packer || t.comment) comments.push(t);
+  }
+  return { trucks, comments };
+}
+
+// ── COMPASSから明細を読む（$expandは使わず個別照会。列名は固定せず、あるものを使う） ──
+const truckPick = (rec, names) => {
+  for(const n of names){ if(rec && rec[n] !== undefined && rec[n] !== null && String(rec[n]).trim() !== '') return { col: n, value: String(rec[n]).trim() }; }
+  return { col: '', value: '' };
+};
+const truckFv = (rec, col) => (rec && rec[col + '@OData.Community.Display.V1.FormattedValue']) || '';
+async function fetchTruckData(b){
+  const cols = {};      // 実際に値を取れた列名（画面下に表示・確認用）
+  const warns = [];
+  const note = (k, v) => { if(v) cols[k] = v; };
+  const getOne = async (label, path) => { try { return await dvGet(path); } catch(e) { warns.push(`${label}: ${e.message}`); return null; } };
+  const bkg = await dvGet(`cr49f_bookings(${b.bookingId})`);
+  const ciRes = await dvGet(`crcf9_container_informations?$filter=_crcf9_booking_id_value eq ${b.bookingId} and statecode eq 0`);
+  const cis = ciRes.value || [];
+  const uniq = arr => [...new Set(arr.filter(Boolean))];
+  // 購買契約 → 購買元（パッカー）
+  const pcIds = uniq(cis.map(c => c._crcf9_purchase_contract_id_value));
+  const pcs = {};
+  await Promise.all(pcIds.map(async id => { pcs[id] = await getOne('購買契約', `cr49f_purchase_contracts(${id})`); }));
+  const pkIds = uniq(Object.values(pcs).map(p => p && p._cr49f_packer_id_value));
+  const pks = {};
+  await Promise.all(pkIds.map(async id => { pks[id] = await getOne('購買元', `cr49f_packers(${id})`); }));
+  const itemIds = uniq(cis.map(c => c._crcf9_item_id_value));
+  const items = {};
+  await Promise.all(itemIds.map(async id => { items[id] = await getOne('品目', `cr49f_items(${id})`); }));
+  // 販売契約（ブッキング → 無ければコンテナ側）→ 販売先
+  const scId = bkg._cr49f_sale_contract_id_value || (cis.find(c => c._crcf9_sale_contract_id_value) || {})._crcf9_sale_contract_id_value || '';
+  note('販売契約', bkg._cr49f_sale_contract_id_value ? 'cr49f_bookings._cr49f_sale_contract_id_value' : (scId ? 'crcf9_container_informations._crcf9_sale_contract_id_value' : ''));
+  const sc = scId ? await getOne('販売契約', `cr49f_sale_contracts(${scId})`) : null;
+  const cnNo = truckPick(sc, ['cr49f_sale_contract_no']);
+  note('CN NO', cnNo.col && 'cr49f_sale_contracts.' + cnNo.col);
+  let importer = '';
+  if(sc && sc._cr49f_buyer_id_value){
+    const buyer = await getOne('販売先', `cr49f_buyers(${sc._cr49f_buyer_id_value})`);
+    const bn = truckPick(buyer, ['cr49f_buyer_name', 'cr49f_buyer']);
+    importer = bn.value || truckFv(sc, '_cr49f_buyer_id_value');
+    note('IMPORTER', bn.col ? 'cr49f_sale_contracts._cr49f_buyer_id_value → cr49f_buyers.' + bn.col : '');
+  }
+  // 乙仲
+  let forwarder = '';
+  if(bkg._cr49f_fowarder_id_value){
+    const fw = await getOne('乙仲', `crcf9_customses(${bkg._cr49f_fowarder_id_value})`);
+    const fn = truckPick(fw, ['crcf9_forwarder']);
+    forwarder = fn.value || truckFv(bkg, '_cr49f_fowarder_id_value');
+    note('乙仲', fn.col ? 'cr49f_bookings._cr49f_fowarder_id_value → crcf9_customses.' + fn.col : (forwarder ? '_cr49f_fowarder_id_value (表示名)' : ''));
+  }
+  const rows = cis.map((c, i) => {
+    const pk = pks[(pcs[c._crcf9_purchase_contract_id_value] || {})._cr49f_packer_id_value] || null;
+    const code = truckPick(pk, ['crcf9_packer_id', 'cr49f_packer_code']);
+    const name = truckPick(pk, ['cr49f_packer', 'cr49f_packer_name']);
+    const it = truckPick(items[c._crcf9_item_id_value], ['cr49f_item']);
+    note('パッカーコード', code.col && 'cr49f_packers.' + code.col);
+    note('パッカー名', name.col && 'cr49f_packers.' + name.col);
+    note('アイテム', it.col && 'crcf9_container_informations._crcf9_item_id_value → cr49f_items.' + it.col);
+    const packerName = name.value || truckFv(pcs[c._crcf9_purchase_contract_id_value], '_cr49f_packer_id_value') || '';
+    return {
+      idx: i,
+      key: (pcs[c._crcf9_purchase_contract_id_value] || {})._cr49f_packer_id_value || packerName || code.value || '(パッカー未設定)',
+      code: code.value, name: packerName,
+      item: it.value || truckFv(c, '_crcf9_item_id_value') || '',
+      type: String(c.crcf9_type || '').trim(),
+      van: c.crcf9_work_date ? String(c.crcf9_work_date).substring(0, 10) : ''
+    };
+  });
+  if(!cis.length) warns.push('このブッキングのコンテナ情報（crcf9_container_informations）がありません');
+  else if(!rows.some(r => r.code || r.name)) warns.push('コンテナ情報からパッカー（購買契約→購買元）を取得できませんでした');
+  const eta = b06Date(bkg.cr49f_eta);
+  note('ETA', bkg.cr49f_eta ? 'cr49f_bookings.cr49f_eta' : '');
+  return { rows, importer, cnNo: cnNo.value, forwarder, eta, cols, warns };
+}
+
+// ── 判定・文面（元ツール _open_truck / _find_preset_comment と同じ規則） ──
+const truckNorm = s => String(s || '').toUpperCase().replace(/[ 　]/g, '');
+// パッカー → 担当TRUCK会社名（M_TRUCK B列。空白無視・双方向の部分一致。コードはPOL別の読み替えを適用）
+function truckForPacker(trucks, pol, p){
+  const pname = truckNorm(p.name);
+  let pcode = truckNorm(p.code);
+  pcode = (TRUCK_PACKER_ALIAS[pol] || {})[pcode] || pcode;
+  for(const t of trucks){
+    const hit = t.packers.some(x => {
+      const n = truckNorm(x);
+      if(!n) return false;
+      return (pname && (pname.includes(n) || n.includes(pname))) ||
+             (pcode && (n === pcode || pcode.includes(n) || n.includes(pcode)));
+    });
+    if(hit) return t.name;
+  }
+  return '';
+}
+function truckItemJp(code){
+  const c = String(code || '').toUpperCase().trim();
+  if(TRUCK_ITEM_TRANS[c]) return TRUCK_ITEM_TRANS[c];
+  if(c.length > 2 && TRUCK_ITEM_TRANS[c.slice(1)]) return TRUCK_ITEM_TRANS[c.slice(1)]; // 先頭の国コード1文字（J等）を除いて再検索
+  return c;
+}
+function truckItemDisp(code){
+  const c = String(code || '').toUpperCase().trim();
+  const jp = truckItemJp(c);
+  return jp !== c ? `${c}(${jp})` : c;
+}
+function truckCtLabel(type){
+  const t = String(type || '').toUpperCase();
+  if(t.includes('45R'))  return '40RAD(リーファーコンテナ)';
+  if(t.includes('42GP')) return "40DRY(8'6)";
+  return '40HQ';
+}
+function truckCtShort(type){
+  const t = String(type || '').toUpperCase();
+  return t.includes('45R') ? '40RAD' : t.includes('42GP') ? '40DRY' : '40HQ';
+}
+function truckDate(ds){
+  const m = String(ds || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+}
+function truckFmtD(ds){
+  const d = truckDate(ds);
+  return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${TRUCK_WDAYS[d.getUTCDay()]})` : '';
+}
+// CUT日の前営業日（土日祝を除く）
+function truckPrevBizDay(ds){
+  let d = truckDate(ds);
+  for(let i = 0; i < 14; i++){
+    d = new Date(d.getTime() - 864e5);
+    const s = d.toISOString().substring(0, 10);
+    if(d.getUTCDay() !== 0 && d.getUTCDay() !== 6 && !isJpHoliday(s)) return s;
+  }
+  return d.toISOString().substring(0, 10);
+}
+const truckIsIndo = pod => TRUCK_INDO_PODS.some(p => String(pod || '').toUpperCase().includes(p));
+// 作業日の行：通常は「OPEN～CUT前営業日まで」、インドネシア向けはVAN日ごとに「- M/D(曜) 品名 n本」
+function truckDateLine(ctx, rows){
+  if(truckIsIndo(ctx.pod)){
+    const byDay = new Map();
+    rows.forEach(r => {
+      if(!truckDate(r.van)) return;
+      const disp = r.item ? truckItemDisp(r.item) : '';
+      if(!byDay.has(r.van)) byDay.set(r.van, new Map());
+      const m = byDay.get(r.van);
+      m.set(disp, (m.get(disp) || 0) + 1);
+    });
+    return [...byDay.keys()].sort().map(d => {
+      const items = [...byDay.get(d)].filter(([disp]) => disp).map(([disp, n]) => `${disp} ${n}本`).join(',');
+      return `- ${truckFmtD(d)} ${items}`.trim();
+    }).join('\n');
+  }
+  if(truckDate(ctx.cyOpen) && truckDate(ctx.cyCut)) return `${truckFmtD(ctx.cyOpen)}～${truckFmtD(truckPrevBizDay(ctx.cyCut))}まで`;
+  return '';
+}
+// パッカー1社分のアイテム行（アイテム別×コンテナタイプ別。VAN日の早い順）
+function truckItemLines(pkrRows, hdr){
+  let vanType = '40HQ';
+  const cts = pkrRows.map(r => String(r.type).toUpperCase());
+  if(cts.some(t => t.includes('45R'))) vanType = '40RAD(リーファーコンテナ)';
+  else if(cts.some(t => t.includes('42GP'))) vanType = "40DRY(8'6)";
+  else for(const ln of hdr || []){ const m = ln.match(/\b(\d+H[QC])\b/i); if(m){ vanType = m[1].toUpperCase(); break; } }
+  const map = new Map(), earliest = {};
+  pkrRows.forEach(r => {
+    const disp = r.item ? truckItemDisp(r.item) : '';
+    const ct = truckCtLabel(r.type);
+    if(!map.has(disp)) map.set(disp, new Map());
+    map.get(disp).set(ct, (map.get(disp).get(ct) || 0) + 1);
+    if(r.van && (!earliest[disp] || r.van < earliest[disp])) earliest[disp] = r.van;
+  });
+  return [...map.keys()].filter(Boolean)
+    .sort((a, b) => (earliest[a] || '9999') < (earliest[b] || '9999') ? -1 : (earliest[a] || '9999') > (earliest[b] || '9999') ? 1 : 0)
+    .map(disp => {
+      const cts2 = [...map.get(disp)];
+      if(cts2.length <= 1){
+        const [lb, n] = cts2[0] || [vanType, 0];
+        return `${disp} ${lb} × ${n}本`;
+      }
+      return `${disp} ${cts2.map(([lb, n]) => `${lb} × ${n}本`).join(' / ')}`;
+    });
+}
+// コメント（ドレージ依頼内容）の自動作成。rows = このTRUCK会社に出すコンテナ行
+function buildTruckComment(ctx, rows, master){
+  const pol = String(ctx.pol || '').toUpperCase(), pod = String(ctx.pod || '').toUpperCase();
+  const dateLine = truckDateLine(ctx, rows);
+  const selCodes = new Map(); // 正規化コード（無ければ名前）→ パッカーのキー
+  rows.forEach(r => { const c = truckNorm(r.code || r.name); if(c && !selCodes.has(c)) selCodes.set(c, r.key); });
+  const sections = new Map();
+  let commonTail = [];
+  for(const t of (master?.comments || [])){
+    const rPol = t.pol.toUpperCase(), rPod = t.pod.toUpperCase(), rPkr = truckNorm(t.packer);
+    const polOk = !rPol || rPol === pol;
+    const podOk = !rPod || pod.includes(rPod) || rPod.includes(pod);
+    let matchedKey = null;
+    if(rPkr){
+      for(const [cd, key] of selCodes){ if(rPkr.includes(cd) || cd.includes(rPkr)){ matchedKey = key; break; } }
+      if(matchedKey === null) continue;
+    }
+    if(!polOk || !podOk || !t.comment) continue;
+    const hdr = [], tail = [];
+    let inTail = false, hasContent = false;
+    for(const ln of t.comment.split('\n')){
+      const s = ln.trim();
+      if(s && !s.startsWith('<')) hasContent = true;
+      if(!inTail && s.startsWith('<') && hasContent) inTail = true; // 本文の後の <…> 行から後ろは共通部分
+      (inTail ? tail : hdr).push(ln);
+    }
+    const greeting = hdr[0] || '';
+    const pkrRows = matchedKey !== null ? rows.filter(r => r.key === matchedKey) : rows;
+    let itemLines = truckItemLines(pkrRows, hdr);
+    if(!itemLines.length) itemLines = hdr.slice(1);
+    const section = (greeting ? [greeting] : []).concat(itemLines);
+    const k = matchedKey !== null ? matchedKey : '__general__';
+    if(section.length){ if(!sections.has(k)) sections.set(k, []); sections.get(k).push(...section); }
+    if(tail.length && !commonTail.length) commonTail = tail;
+  }
+  // パッカーの並び順 = 画面の並び順
+  const out = [];
+  const rest = new Map(sections);
+  [...new Set(rows.map(r => r.key))].forEach(k => { if(rest.has(k)){ out.push(...rest.get(k)); rest.delete(k); } });
+  rest.forEach(lines => out.push(...lines));
+  if(commonTail.length){
+    let tail2 = [], replaced = false;
+    for(const ln of commonTail){
+      if(/^-\s*\d+\/\d+[（(]/.test(ln.trim())) continue; // 古い「- M/D(曜) …」行は除く
+      if(!replaced && dateLine && /\d+\/\d+.+まで/.test(ln)){ tail2.push(dateLine); replaced = true; continue; }
+      tail2.push(ln);
+    }
+    if(!replaced && dateLine){
+      const t3 = [];
+      for(const ln of tail2){ t3.push(ln); if(!replaced && ln.trim() === '<作業日>'){ t3.push(dateLine); replaced = true; } }
+      if(replaced) tail2 = t3;
+    }
+    commonTail = tail2;
+  }
+  if(out.length || commonTail.length) return out.concat(commonTail.length ? [''].concat(commonTail) : []).join('\n');
+  // 文面がマスターに無い場合の基本形
+  const basic = ['いつもお世話になっております。', '下記の通りドレージをお願いいたします。', ''];
+  [...new Set(rows.map(r => r.key))].forEach(k => {
+    const pr = rows.filter(r => r.key === k);
+    basic.push(`${pr[0].name || pr[0].code || ''}様`.trim(), ...truckItemLines(pr, []));
+  });
+  basic.push('', '<作業日>');
+  if(dateLine) basic.push(dateLine);
+  return basic.join('\n');
+}
+
+// ── 画面 ──
+async function openTruckDialog(btnEl){
+  const b = _truckBkg;
+  if(!b || !b.bookingId){ alert('COMPASS登録後に依頼できます'); return; }
+  const orig = btnEl.innerHTML;
+  btnEl.disabled = true; btnEl.textContent = '⏳ COMPASS・マスターを読み込み中...';
+  try {
+    const [master, data] = await Promise.all([loadTruckMaster(), fetchTruckData(b)]);
+    if(!master.trucks.length) throw new Error(`${TRUCK_EXCEL_NAME} の ${TRUCK_SHEET_NAME} シートにTRUCK会社が登録されていません`);
+    const ctx = { bkgNo: b.bkgNo, invoiceNo: b.invoiceNo, pol: portFromPol(b.polName) || String(b.polName || '').toUpperCase(),
+      polName: b.polName, pod: b.podName === '(未取得)' ? '' : b.podName, carrier: b.carrierName, vessel: b.vessel,
+      cyOpen: b.cyOpen, cyCut: b.cyCut, etd: b.etd, eta: data.eta, importer: data.importer, cnNo: data.cnNo, forwarder: data.forwarder };
+    console.info('TRUCK: COMPASSで使った列', data.cols);
+    openTruckDialogWith(ctx, data, master);
+  } catch(e) {
+    alert('TRUCK ドレージ依頼: ' + e.message);
+  } finally {
+    btnEl.disabled = false; btnEl.innerHTML = orig;
+  }
+}
+// 画面を開く（テストでは偽のCOMPASS応答・マスターで直接呼ぶ）
+function openTruckDialogWith(ctx, data, master){
+  const groups = [];
+  data.rows.forEach(r => {
+    let g = groups.find(x => x.key === r.key);
+    if(!g){ g = { key: r.key, code: r.code, name: r.name, rows: [], checked: true }; groups.push(g); }
+    g.rows.push(r);
+  });
+  groups.forEach(g => { g.truck = truckForPacker(master.trucks, ctx.pol, g); });
+  const auto = new Set(groups.map(g => g.truck).filter(Boolean));
+  _truckDlg = { ctx, data, master, groups,
+    trucks: master.trucks.map(t => ({ ...t, checked: auto.has(t.name) })),
+    comments: {} };
+  let ov = document.getElementById('truckOverlay');
+  if(!ov){
+    ov = document.createElement('div');
+    ov.id = 'truckOverlay'; ov.className = 'ce-overlay';
+    document.body.appendChild(ov);
+  }
+  ov.hidden = false;
+  renderTruckDialog();
+}
+function closeTruckDialog(){
+  const ov = document.getElementById('truckOverlay');
+  if(ov){ ov.hidden = true; ov.innerHTML = ''; }
+}
+// このTRUCK会社に出すコンテナ行（元ツールと同じ：複数社を選んだ時は担当パッカーの行だけ）
+function truckRowsFor(truckName){
+  const st = _truckDlg;
+  const sel = st.groups.filter(g => g.checked);
+  const selRows = sel.flatMap(g => g.rows);
+  const checked = st.trucks.filter(t => t.checked);
+  if(checked.length > 1 && sel.some(g => g.truck)){
+    const mine = sel.filter(g => g.truck === truckName).flatMap(g => g.rows);
+    return mine.length ? mine : selRows;
+  }
+  return selRows;
+}
+// 未編集のコメントだけ作り直す（手で直したものはそのまま）
+function refreshTruckComments(force){
+  const st = _truckDlg;
+  st.trucks.filter(t => t.checked).forEach(t => {
+    const c = st.comments[t.name];
+    if(force || !c || !c.dirty) st.comments[t.name] = { text: buildTruckComment(st.ctx, truckRowsFor(t.name), st.master), dirty: false };
+  });
+}
+function renderTruckDialog(){
+  const st = _truckDlg;
+  const ov = document.getElementById('truckOverlay');
+  if(!st || !ov) return;
+  refreshTruckComments(false);
+  const h = s => escapeXmlText(s == null ? '' : String(s));
+  const selGroups = st.groups.filter(g => g.checked);
+  const multi = [...new Set(selGroups.map(g => g.truck).filter(Boolean))];
+  const unreg = selGroups.filter(g => !g.truck);
+  const checkedTrucks = st.trucks.filter(t => t.checked);
+  const sum = rows => {
+    const m = {};
+    rows.forEach(r => { const k = r.item || '—'; m[k] = (m[k] || 0) + 1; });
+    return Object.entries(m).map(([k, n]) => `${k}×${n}`).join(' / ');
+  };
+  const warn = [];
+  if(multi.length > 1) warn.push(`<div class="error-box truck-warn">⚠️ 選択中のパッカーが複数のトラック会社に分かれています。それぞれのPDFを別々に作成します（各社には担当パッカーの行だけを載せます）。<br>${
+    selGroups.filter(g => g.truck).map(g => `・${h(g.name || g.code)}（${h(g.code || '?')}）→ ${h(g.truck)}`).join('<br>')}</div>`);
+  if(unreg.length) warn.push(`<div class="truck-note-warn">⚠️ マスター未登録のパッカー：${unreg.map(g => h(g.name || g.code)).join('、')}（${h(TRUCK_EXCEL_NAME)} の B列に無いため自動選択されません）</div>`);
+  if(!multi.length && st.groups.length) warn.push(`<div class="truck-note-warn">⚠️ パッカーに対応するTRUCK会社がありません。TRUCK会社を手動で選んでください。</div>`);
+  (st.data.warns || []).forEach(w => warn.push(`<div class="truck-note-warn">⚠️ ${h(w)}</div>`));
+  const commentsHtml = checkedTrucks.map(t => {
+    const i = st.trucks.indexOf(t);
+    const c = st.comments[t.name] || { text: '' };
+    return `<div class="truck-cmt">
+      <div class="truck-cmt-head"><strong>${h(t.name)} 御中</strong>
+        <button type="button" class="truck-bold" title="選択した文字を太字（**で囲む）" onmousedown="event.preventDefault()" onclick="truckBold(${i})">B</button>
+        <span class="truck-hint">← 太字（文字を選択して押す・PDFにも反映）</span>
+        <button type="button" class="truck-regen" onclick="truckRegen(${i})">🔄 自動作成に戻す</button>
+        <span class="truck-hint">${truckRowsFor(t.name).length}本</span></div>
+      <textarea id="truckCmt${i}" rows="12" oninput="truckCmtInput(${i}, this.value)">${h(c.text)}</textarea>
+    </div>`;
+  }).join('') || '<div class="truck-hint">TRUCK会社を選ぶとコメントが自動作成されます。</div>';
+  const colsNote = Object.entries(st.data.cols || {}).map(([k, v]) => `${h(k)}: ${h(v)}`).join(' ／ ');
+  ov.innerHTML = `<div class="ce-box truck-box" role="dialog" aria-label="TRUCK ドレージ依頼">
+    <h3>🚚 TRUCK ドレージ依頼 — BKG ${h(st.ctx.bkgNo)}${st.ctx.invoiceNo ? ' / INV ' + h(st.ctx.invoiceNo) : ''}</h3>
+    <div class="ce-sub">COMPASSの確定データで作成します（${h(st.ctx.polName)} → ${h(st.ctx.pod)}・${h(st.ctx.carrier)}）</div>
+    ${warn.join('')}
+    <div class="truck-sec">① パッカー</div>
+    <table class="truck-tbl"><thead><tr><th></th><th>コード</th><th>パッカー</th><th>アイテム</th><th>本数</th><th>TRUCK会社</th></tr></thead><tbody>
+    ${st.groups.map((g, i) => `<tr>
+      <td><input type="checkbox" ${g.checked ? 'checked' : ''} onchange="truckTogglePacker(${i}, this.checked)"></td>
+      <td>${h(g.code || '—')}</td><td>${h(g.name || '—')}</td><td>${h(sum(g.rows))}</td><td style="text-align:right;">${g.rows.length}</td>
+      <td>${g.truck ? h(g.truck) : '<span class="truck-unreg">マスター未登録</span>'}</td></tr>`).join('') || '<tr><td colspan="6">（コンテナ情報なし）</td></tr>'}
+    </tbody></table>
+    <div class="truck-sec">② TRUCK会社（複数可）</div>
+    ${st.trucks.map((t, i) => `<label class="truck-chk"><input type="checkbox" ${t.checked ? 'checked' : ''} onchange="truckToggleTruck(${i}, this.checked)">
+      ${h(t.name)}　<span class="truck-hint">FAX: ${h(t.fax || '（未登録）')}${t.note ? '　(' + h(t.note) + ')' : ''}</span></label>`).join('')}
+    <div class="truck-sec">③ コメント（ドレージ依頼内容）</div>
+    ${commentsHtml}
+    <div class="ce-msg" id="truckMsg"></div>
+    <div class="ce-actions">
+      <button class="ce-cancel" type="button" onclick="closeTruckDialog()">キャンセル</button>
+      <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${checkedTrucks.length && selGroups.length ? '' : 'disabled'}>✅ OK（PDF作成・FAX）</button>
+    </div>
+    ${colsNote ? `<div class="truck-cols">COMPASS列 — ${colsNote}</div>` : ''}
+  </div>`;
+}
+function truckTogglePacker(i, on){ _truckDlg.groups[i].checked = on; renderTruckDialog(); }
+function truckToggleTruck(i, on){ _truckDlg.trucks[i].checked = on; renderTruckDialog(); }
+function truckCmtInput(i, v){ _truckDlg.comments[_truckDlg.trucks[i].name] = { text: v, dirty: true }; }
+function truckRegen(i){
+  const t = _truckDlg.trucks[i];
+  _truckDlg.comments[t.name] = { text: buildTruckComment(_truckDlg.ctx, truckRowsFor(t.name), _truckDlg.master), dirty: false };
+  renderTruckDialog();
+}
+// 選択範囲を **…** で囲む（もう囲まれていれば外す）。PDFでは太字で印字
+function truckBold(i){
+  const ta = document.getElementById('truckCmt' + i);
+  if(!ta) return;
+  const s = ta.selectionStart, e = ta.selectionEnd;
+  if(s === e) return;
+  const sel = ta.value.slice(s, e);
+  const rep = (sel.startsWith('**') && sel.endsWith('**') && sel.length > 4) ? sel.slice(2, -2) : `**${sel}**`;
+  ta.value = ta.value.slice(0, s) + rep + ta.value.slice(e);
+  ta.setSelectionRange(s, s + rep.length);
+  ta.focus();
+  truckCmtInput(i, ta.value);
+}
+
+// ── PDF（BOOKING（ドレージ依頼）・元ツールと同じ配置。A4） ──
+function truckWithDow(ds){
+  const d = truckDate(ds);
+  return d ? `${String(ds).substring(0, 10)}（${TRUCK_WDAYS[d.getUTCDay()]}）` : (ds || '');
+}
+function truckFileAbbr(name){
+  const n = String(name || '');
+  if(n.toUpperCase().replace(/\s+/g, ' ').trim() === 'LITTLE WING') return 'LIT';
+  if(n.includes('明邦')) return 'MEI';
+  return n.replace(/\s+/g, '').slice(0, 3).toUpperCase();
+}
+function truckFileName(ctx, truckName){
+  const base = String(ctx.invoiceNo || ctx.bkgNo || 'BKG').replace(/[\\/:*?"<>|\s]+/g, '');
+  return `TRUCK_${base}_${truckFileAbbr(truckName).replace(/[\\/:*?"<>|]+/g, '')}.pdf`;
+}
+function truckContainersText(rows){
+  const m = {};
+  rows.forEach(r => { const k = truckCtShort(r.type); m[k] = (m[k] || 0) + 1; });
+  const ks = Object.keys(m);
+  if(ks.length > 1) return ks.map(k => `${k}×${m[k]}`).join(' / ');
+  return ks.length ? `${rows.length}（${ks[0]}）` : '0';
+}
+// コメント1行 → HTML（**…**は太字、(リーファーコンテナ)は小さい文字）
+function truckRichLine(line){
+  return String(line).split(/(\*\*.*?\*\*|\(リーファーコンテナ\))/).map(part => {
+    if(part.startsWith('**') && part.endsWith('**') && part.length > 4) return `<b>${escapeXmlText(part.slice(2, -2))}</b>`;
+    if(part === '(リーファーコンテナ)') return `<span style="font-size:8.7px;">${escapeXmlText(part)}</span>`;
+    return escapeXmlText(part);
+  }).join('') || '&nbsp;';
+}
+function buildTruckPdfHtml(ctx, rows, comment, truckName){
+  const MM = 794 / 210, W = 794, H = 1123, M = 15 * MM, PW = W - 2 * M;
+  const px = v => (v).toFixed(1) + 'px';
+  const e = s => escapeXmlText(s == null ? '' : String(s));
+  const F = `'Meiryo UI','Meiryo','Yu Gothic',sans-serif`;
+  const LEFT_W = PW * 0.55, RIGHT_X = M + LEFT_W, RIGHT_W = PW * 0.45;
+  const MAIN_TOP = M + 22 * MM, MAIN_BOTTOM = H * 0.62;
+  let html = `<div style="position:relative;width:${W}px;height:${H}px;background:#fff;color:#000;font-family:${F};overflow:hidden;">`;
+  // ① 上部チェックボックス・宛先
+  ['通関依頼', '検査依頼', 'BOOKING案内', 'Partialお知らせ'].forEach((lb, i) => {
+    const x = M + (i % 2) * (PW * 0.28), y = M + 5 * MM + Math.floor(i / 2) * 7 * MM;
+    html += `<div style="position:absolute;left:${px(x)};top:${px(y)};width:${px(4 * MM)};height:${px(4 * MM)};border:1px solid #000;box-sizing:border-box;"></div>
+      <div style="position:absolute;left:${px(x + 5.5 * MM)};top:${px(y)};height:${px(4 * MM)};line-height:${px(4 * MM)};font-size:12px;white-space:nowrap;">${lb}</div>`;
+  });
+  if(truckName) html += `<div style="position:absolute;right:${px(M)};top:${px(M + 4.5 * MM)};font-size:17.3px;white-space:nowrap;">${e(truckName)} 御中</div>`;
+  // ② 外枠・左右の仕切り
+  html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_TOP)};width:${px(PW)};height:${px(MAIN_BOTTOM - MAIN_TOP)};border:1.6px solid #000;box-sizing:border-box;"></div>
+    <div style="position:absolute;left:${px(RIGHT_X)};top:${px(MAIN_TOP)};width:0;height:${px(MAIN_BOTTOM - MAIN_TOP)};border-left:1px solid #000;"></div>`;
+  // ③ タイトル
+  const TITLE_Y = MAIN_TOP + 12 * MM;
+  html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_TOP)};width:${px(LEFT_W)};height:${px(12 * MM)};line-height:${px(12 * MM)};text-align:center;font-size:21.3px;">BOOKING（ドレージ依頼）</div>
+    <div style="position:absolute;left:${px(M)};top:${px(TITLE_Y)};width:${px(LEFT_W)};border-top:0.7px solid #000;"></div>`;
+  // ④ ブッキング情報
+  const fields = [
+    ['BOOKING NO.', ctx.bkgNo], ['INVOICE NO.', ctx.invoiceNo], ['IMPORTER', ctx.importer], ['CN NO.', ctx.cnNo],
+    ['DEP. PORT', ctx.polName || ctx.pol], ['DES. PORT', ctx.pod], ['CARRIER', ctx.carrier], ['VESSEL', ctx.vessel],
+    ['CY OPEN', truckWithDow(ctx.cyOpen)], ['CY CUT', truckWithDow(ctx.cyCut)], ['ETD', ctx.etd || ''], ['ETA', ctx.eta || ''],
+    ['乙仲', ctx.forwarder], ['CONTAINERS', truckContainersText(rows)]
+  ];
+  const ROW_H = 7.5 * MM, FIELD_X = M + 3 * MM, VALUE_X = M + 37 * MM, VALUE_W = RIGHT_X - 3 * MM - VALUE_X;
+  let y = TITLE_Y + 3 * MM;
+  fields.forEach(([lb, v]) => {
+    const lines = String(v || '').split('\n');
+    const rh = ROW_H * Math.max(1, lines.length);
+    if(y + rh > MAIN_BOTTOM - 5 * MM) return;
+    html += `<div style="position:absolute;left:${px(FIELD_X)};top:${px(y)};height:${px(ROW_H)};line-height:${px(ROW_H)};font-size:12px;color:#888;white-space:nowrap;">${e(lb)}</div>
+      <div style="position:absolute;left:${px(VALUE_X)};top:${px(y)};width:${px(VALUE_W)};line-height:${px(ROW_H)};font-size:14.7px;white-space:nowrap;overflow:hidden;" class="truck-pdf-val">${lines.map(l => e(l) || '&nbsp;').join('<br>')}</div>
+      <div style="position:absolute;left:${px(FIELD_X)};top:${px(y + rh)};width:${px(RIGHT_X - 3 * MM - FIELD_X)};border-top:0.6px solid #ccc;"></div>`;
+    y += rh;
+  });
+  y += ROW_H * 0.8;
+  html += `<div style="position:absolute;left:${px(FIELD_X)};top:${px(y - ROW_H)};height:${px(ROW_H)};line-height:${px(ROW_H)};font-size:12px;white-space:nowrap;"><span style="color:#888;">その他連絡事項</span><span style="position:absolute;left:${px(36 * MM)};">→</span></div>`;
+  // ⑤ 右：コメント / ドレージ指示
+  const MEMO_X = RIGHT_X + 2 * MM, MEMO_TOP = MAIN_TOP + 3 * MM, MEMO_W = RIGHT_W - 4 * MM, MEMO_H = MAIN_BOTTOM - 3 * MM - MEMO_TOP;
+  html += `<div style="position:absolute;left:${px(MEMO_X + 1 * MM)};top:${px(MEMO_TOP)};font-size:12px;color:#888;white-space:nowrap;">コメント / ドレージ指示</div>
+    <div class="truck-pdf-memo" style="position:absolute;left:${px(MEMO_X + 2 * MM)};top:${px(MEMO_TOP + 6 * MM)};width:${px(MEMO_W - 3 * MM)};height:${px(MEMO_H - 7 * MM)};overflow:hidden;font-size:15.3px;line-height:${px(7.5 * MM)};white-space:pre-wrap;word-break:break-all;">${
+      String(comment || '').split('\n').map(l => `<div>${truckRichLine(l)}</div>`).join('')}</div>`;
+  // ⑥ 下：作業チェックリスト
+  const CL_TOP = MAIN_BOTTOM + 3 * MM, CL_BOT = H - M, CL_H = CL_BOT - CL_TOP, C1 = 40 * MM, C2 = 55 * MM;
+  const list = ['引継ぎ担当者名', '搬入', '通関', 'D/Rチェック', 'FREIGHT MEMO', 'B/L 発行', 'DOCUMENTS作成', '銀行買い取り', 'L/S 申請', '輸入者へ連絡'];
+  const RH = CL_H / (list.length + 0.5);
+  html += `<div style="position:absolute;left:${px(M)};top:${px(CL_TOP)};width:${px(PW)};height:${px(CL_H)};border:1.3px solid #000;box-sizing:border-box;"></div>`;
+  list.forEach((it, i) => {
+    const top = CL_TOP + RH * i;
+    html += `<div style="position:absolute;left:${px(M)};top:${px(top + RH)};width:${px(PW)};border-top:0.7px solid #ccc;"></div>
+      <div style="position:absolute;left:${px(M + C1)};top:${px(top)};height:${px(RH)};border-left:0.7px solid #000;"></div>
+      <div style="position:absolute;left:${px(M + C1 + C2)};top:${px(top)};height:${px(RH)};border-left:0.7px solid #000;"></div>
+      <div style="position:absolute;left:${px(M)};top:${px(top)};width:${px(C1)};height:${px(RH)};line-height:${px(RH)};text-align:center;font-size:13.3px;white-space:nowrap;">${e(it)}</div>
+      <div style="position:absolute;left:${px(M + C1 + C2 + 5 * MM)};top:${px(top)};height:${px(RH)};line-height:${px(RH)};font-size:13.3px;">→</div>`;
+    if(it === 'B/L 発行') html += `<div style="position:absolute;left:${px(M + C1 + C2 + 15 * MM)};top:${px(top + 2)};font-size:10.7px;color:#888;line-height:1.35;">問題点<br>フィードバック</div>`;
+  });
+  html += `<div style="position:absolute;left:0;width:${W}px;top:${px(H - M + 3 * MM)};text-align:center;font-size:10px;color:#888;">✦ Powered by LEENAI Automation System</div>`;
+  return html + '</div>';
+}
+// コメントが枠に入りきらない時は文字を小さくする（元ツールは切れていた）
+function fitTruckPdfMemo(container){
+  const memo = container.querySelector('.truck-pdf-memo');
+  if(!memo) return;
+  let fs = 15.3, lh = 7.5 * 794 / 210;
+  for(let i = 0; i < 12 && memo.scrollHeight > memo.clientHeight + 1; i++){
+    fs *= 0.92; lh *= 0.92;
+    memo.style.fontSize = fs.toFixed(2) + 'px';
+    memo.style.lineHeight = lh.toFixed(2) + 'px';
+  }
+  container.querySelectorAll('.truck-pdf-val').forEach(v => {
+    let f = 14.7;
+    for(let i = 0; i < 8 && v.scrollWidth > v.clientWidth + 1; i++){ f *= 0.92; v.style.fontSize = f.toFixed(2) + 'px'; }
+  });
+}
+async function generateTruckPdf(ctx, rows, comment, truckName){
+  return renderHtmlToPdf(buildTruckPdfHtml(ctx, rows, comment, truckName), 794, fitTruckPdfMemo);
+}
+
+// ── OK：TRUCK会社ごとにPDF作成 → FAX（POFaxHelper）／ヘルパー無しはダウンロード ──
+const truckFaxNumbers = fax => String(fax || '').split(/[\/／,、;]/).map(s => s.trim()).filter(n => n.replace(/\D/g, '').length >= 9);
+async function submitTruck(btnEl){
+  const st = _truckDlg;
+  if(!st) return;
+  const msg = document.getElementById('truckMsg');
+  const targets = st.trucks.filter(t => t.checked);
+  if(!targets.length){ alert('TRUCK会社を選んでください。'); return; }
+  btnEl.disabled = true; btnEl.textContent = '⏳ PDF作成中...';
+  const outs = [];
+  try {
+    for(const t of targets){
+      const rows = truckRowsFor(t.name);
+      const comment = (st.comments[t.name] || {}).text || '';
+      const bytes = await generateTruckPdf(st.ctx, rows, comment, t.name);
+      outs.push({ truck: t.name, fax: t.fax, numbers: truckFaxNumbers(t.fax), filename: truckFileName(st.ctx, t.name), bytes, count: rows.length });
+    }
+  } catch(e) {
+    if(msg){ msg.className = 'ce-msg error'; msg.textContent = 'PDF作成に失敗しました: ' + e.message; }
+    btnEl.disabled = false; btnEl.textContent = '✅ OK（PDF作成・FAX）';
+    return;
+  }
+  let helper = null;
+  try { const s = await faxHelperFetch('/status'); if(s?.ok && faxHelperAtLeast(s.version, '1.1.0')) helper = s; } catch(e) { helper = null; }
+  for(const o of outs){
+    o.recipient = `${st.ctx.bkgNo || ''} ${o.truck}`.trim();
+    if(helper){
+      try {
+        const res = await faxHelperFetch('/open', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pdf_base64: bytesToBase64(o.bytes), filename: o.filename, fax_numbers: o.numbers, recipient: o.recipient })
+        }, 15000);
+        o.docId = res.doc_id; o.savedPath = res.path; o.openedInApp = res.opened;
+      } catch(e) {
+        console.warn('FAX自動入力ツールでのPDF表示に失敗（ブラウザでダウンロードします）:', e.message);
+      }
+    }
+    if(!o.docId){ triggerDownload(o.bytes, o.filename); o.downloaded = true; }
+  }
+  _truckOutputs = outs;
+  closeTruckDialog();
+  renderTruckResult(!!helper);
+}
+function renderTruckResult(helperOk){
+  const el = document.getElementById('truckResult');
+  if(!el) return;
+  const h = s => escapeXmlText(s == null ? '' : String(s));
+  el.innerHTML = `<div class="truck-result">
+    ${_truckOutputs.map((o, i) => `<div class="truck-out">
+      <div><strong>📄 ${h(o.filename)}</strong>（${h(o.truck)} 御中・${o.count}本）　FAX: <strong>${h(o.numbers.join(' / ') || '（未登録）')}</strong></div>
+      ${!o.numbers.length ? `<div class="truck-note-warn">⚠️ ${h(o.truck)} のFAX番号が未登録です（${h(TRUCK_EXCEL_NAME)} の D列）。</div>` : ''}
+      ${o.docId
+        ? `<div class="truck-hint">📝 PDFを保存して${o.openedInApp ? '開きました' : '保存しました（自動で開けなかったため、下記ファイルを開いてください）'}：<code>${h(o.savedPath || '')}</code><br>
+           内容を確認し、修正する場合はPDFの画面で修正して保存（Ctrl+S）してから、確認ウィンドウまたは下のボタンで「確認完了 → FAX画面を開く」を押してください。<strong>送信開始はFAX画面で押してください。</strong></div>
+           ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}`
+        : `<div class="truck-hint">⬇️ PDFをダウンロードしました。</div>
+           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">📠 FAXで送信（印刷ダイアログを開く）</button>`}
+      <button class="btn truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>
+      <div class="truck-hint" id="truckFaxStatus${i}"></div>
+    </div>`).join('')}
+    ${helperOk ? '' : `<div class="truck-hint">💡 FAX自動入力ツール（POFaxHelper）を起動しておくと、FAX番号・宛先名の入力まで自動化できます。
+      <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ。ダウンロード後に実行すると常駐し、次回からWindows起動時に自動起動します）</div>`}
+  </div>`;
+}
+async function truckSendFax(i, btnEl){
+  const o = _truckOutputs[i];
+  if(!o || !o.docId) return;
+  const statusEl = document.getElementById('truckFaxStatus' + i);
+  const show = (m, color = 'var(--text)') => { if(statusEl) statusEl.innerHTML = `<span style="color:${color}">${escapeXmlText(m)}</span>`; };
+  btnEl.disabled = true;
+  show('⏳ FAX画面を開いています…');
+  try {
+    const { job_id } = await faxHelperFetch('/fax', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ doc_id: o.docId, fax_numbers: o.numbers, recipient: o.recipient })
+    }, 15000);
+    await pollFaxJob(job_id, show);
+  } catch(e) {
+    show('❌ FAX自動入力エラー: ' + e.message + '（「PDFを再ダウンロード」から手動で送信できます）', 'var(--warn)');
+  } finally {
+    btnEl.disabled = false;
+  }
 }
 
 // ── UI helpers ──
