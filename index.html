@@ -993,7 +993,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.38',
+  version:     '1.39',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4251,6 +4251,8 @@ function fitTruckPdfMemo(container){
 // 日本語フォント（Noto Sans JP・OFL）を初回だけCDNから読み込み、全体を埋め込む（入力欄で日本語を打てるように）。
 // フォントが読めない時だけ、従来の画像PDF（buildTruckPdfHtml）で作る
 const TRUCK_FONTKIT_URL = 'https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js';
+// v1.39: 太字フォントは使わない（PDFの大きさを増やさないため。太字は普通のフォントの重ね書き）。使う時は true に
+const TRUCK_USE_BOLD_FONT = false;
 const TRUCK_JP_BOLD_URL = 'https://cdn.jsdelivr.net/npm/@expo-google-fonts/noto-sans-jp@0.4.4/700Bold/NotoSansJP_700Bold.ttf';
 const TRUCK_JP_FONT_URL = 'https://cdn.jsdelivr.net/npm/@expo-google-fonts/noto-sans-jp@0.4.4/400Regular/NotoSansJP_400Regular.ttf';
 let _truckFontBytes = null;
@@ -4296,7 +4298,7 @@ async function generateTruckPdf(ctx, rows, comment, truckName){
     console.warn('TRUCK: 日本語フォントを読めないため、入力欄なしのPDF（画像）で作成します', e);
     return renderHtmlToPdf(buildTruckPdfHtml(ctx, rows, truckLinesToMarked(lines), truckName), 794, fitTruckPdfMemo);
   }
-  if(lines.some(l => l.some(r => r.b))) jp.boldBytes = await loadTruckBoldFont();
+  if(TRUCK_USE_BOLD_FONT && lines.some(l => l.some(r => r.b))) jp.boldBytes = await loadTruckBoldFont();
   return buildTruckFormPdf(ctx, rows, lines, truckName, jp);
 }
 // 元ツール（reportlab・A4）と同じ座標で描く。原点は左下（pt）
@@ -4387,7 +4389,10 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
     l.segs.forEach(sg => {
       const f = sg.b && bold ? bold : font;
       page.drawText(sg.t, { x, y: base, size: sg.size, font: f, color: BLACK });
-      if(sg.b && !bold) page.drawText(sg.t, { x: x + sg.size * 0.045, y: base, size: sg.size, font, color: BLACK }); // 太字フォントが無い時の重ね書き
+      if(sg.b && !bold){ // 太字 = 横に少しずつずらして重ね書き（11.5pt で 0.2 / 0.4pt。大きさに比例）
+        const off = sg.size * 0.035;
+        [off / 2, off].forEach(dx => page.drawText(sg.t, { x: x + dx, y: base, size: sg.size, font, color: BLACK }));
+      }
       const w = f.widthOfTextAtSize(sg.t, sg.size);
       if(sg.u) line(x, base - sg.size * 0.14, x + w, base - sg.size * 0.14, Math.max(0.4, sg.size * 0.06));
       x += w;
