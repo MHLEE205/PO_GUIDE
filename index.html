@@ -1001,7 +1001,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.40',
+  version:     '1.41',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -1021,7 +1021,6 @@ const SP_SITE_URL  = 'https://leenear.sharepoint.com/sites/leenearsite1';
 // Graph: drives/{SP_DRIVE_ID}/root:/{パス}（Files.Read.All で読める。sites/… はSites.Read.Allが無いため使わない）
 const SP_DRIVE_ID  = 'b!ZK58_9YllU-vETQD3Xz0TbOInXbVCXJHnQ2280KJBArFLeM_18EgRbSeoO-TW__U';   // leenearsite1「ドキュメント」ライブラリ
 // 予備：パスで読めない場合は「ピックアップオーダー」フォルダの共有リンクから探す
-const PO_BASE_SHARE_URL = 'https://leenear.sharepoint.com/:f:/s/leenearsite1/cgrpoFL5wt5sS46kYaoimnyKEgUDqCuqMr2RcZLJSO8JexbFCg';
 const SP_LIB_PATH  = '/sites/leenearsite1/Shared Documents';           // ドキュメントライブラリのサーバー相対パス
 const PO_BASE_PATH = '古紙/-. AI 活用/B-03G_PO_GUIDE(PO申請)/PICK UP ORDER/ピックアップオーダー';
 const encodeSpPath = p => p.split('/').map(encodeURIComponent).join('/');
@@ -1035,29 +1034,15 @@ const PO_EXCEL_NAME     = 'PO EXCEL.xlsx';
 const WEB_APPLY_EXCEL_NAME = 'PO_WEB EXCEL.xlsx';
 
 // PO_BASE_PATH 配下のファイル・フォルダのdriveItemをパスで取得（id・parentReference.driveId・webUrl 等）
-// ① drives/{SP_DRIVE_ID}/root:/{パス} → ② 失敗時は共有リンク(PO_BASE_SHARE_URL)のフォルダ直下から同名を探す
-// どちらも失敗した場合は両方のエラー（Graphのステータスコード入り）をまとめて投げ、コンソールにも出す
+// drives/{SP_DRIVE_ID}/root:/{パス} だけで取得（v1.41〜共有リンクでの予備取得は廃止：公開リポに共有リンクを置かないため）
+// 失敗した場合はエラー（Graphのステータスコード入り）を投げ、コンソールにも出す
 const _spPathCache = {};
 const _spLoadErrors = {}; // 読み込み失敗の内容（BKG検索結果に表示する）
 async function fetchSpItemByPath(name){
-  let pathErr;
   try {
     return await graphGet(`drives/${SP_DRIVE_ID}/root:/${encodeSpPath(`${PO_BASE_PATH}/${name}`)}`);
   } catch(e) {
-    pathErr = e;
-    console.warn(`SharePoint パス取得に失敗（${name}）。共有リンクから再試行します:`, e.message);
-  }
-  try {
-    const base = await graphGet(`shares/${encodeSharingUrl(PO_BASE_SHARE_URL)}/driveItem`);
-    const driveId = base.parentReference?.driveId;
-    const children = await graphGet(`drives/${driveId}/items/${base.id}/children?$select=id,name,webUrl,folder,file,parentReference&$top=999`);
-    const want = name.trim().toUpperCase();
-    const item = (children.value||[]).find(f => (f.name||'').trim().toUpperCase() === want);
-    if(!item) throw new Error(`共有フォルダ内に「${name}」がありません`);
-    item.parentReference = { ...(item.parentReference||{}), driveId };
-    return item;
-  } catch(e) {
-    const err = new Error(`SharePointの「${name}」を読み込めませんでした（パス: ${pathErr.message} ／ 共有リンク: ${e.message}）`);
+    const err = new Error(`SharePointの「${name}」を読み込めませんでした（${e.message}）`);
     console.error(err.message);
     throw err;
   }
@@ -2960,6 +2945,36 @@ async function fetchB06Rows(keyword, invoiceToo){
   return (d.value || []).filter(r => !r.leenai_deleted);
 }
 const b06Date = v => v ? String(v).substring(0,10) : null;
+// v1.41: COMPASSの日付は「表示（FormattedValue）」とも比べる。違う時だけ表示の日付を使い、警告を出す（UTCで届く日時型の1日ずれ対策）
+const DV_FV = '@OData.Community.Display.V1.FormattedValue';
+function dvFvDate(fv){
+  const t = String(fv == null ? '' : fv).trim();
+  let m = t.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/);
+  if(m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); // 英語表記（M/D/YYYY）
+  if(m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return null;
+}
+// rec[field] を日付（YYYY-MM-DD）に。warns に {label, compass, used} を積む
+function compassDate(rec, field, label, warns){
+  const used = b06Date(rec && rec[field]);
+  if(!used) return used;
+  const fv = rec[field + DV_FV];
+  const shown = dvFvDate(fv);
+  if(!shown){
+    console.info(`COMPASS ${label}: 表示用の日付（FormattedValue）を取得できないため、そのまま使います`, fv);
+    return used;
+  }
+  if(shown === used) return used;
+  console.warn(`COMPASS ${label}: 値 ${rec[field]} → ${used} / COMPASS表示 ${fv} → ${shown}（表示の日付を使います）`);
+  if(warns) warns.push({ label, compass: shown, used });
+  return shown;
+}
+function compassDateWarnHtml(warns){
+  if(!warns || !warns.length) return '';
+  const md = d => { const p = String(d).split('-'); return `${Number(p[1])}/${Number(p[2])}`; };
+  return `<div class="error-box truck-warn">⚠️ COMPASSの日付と表示が異なります（${warns.map(w => `${escapeXmlText(w.label)}: COMPASS ${md(w.compass)} ／ 表示 ${md(w.used)}`).join('、')}）。COMPASS を確認してください</div>`;
+}
 const b06Qty  = r => (r && r.leenai_bkqty !== null && r.leenai_bkqty !== undefined && r.leenai_bkqty !== '') ? Number(r.leenai_bkqty) : null;
 // COMPASSのブッキングに対応するB-06の行（同じBKGが複数行ならInvoice Noが同じ行を優先）
 function pickB06RowForCompass(rows, invoiceNo){
@@ -3031,6 +3046,7 @@ async function searchBkg(){
       console.warn('B-06に本数が未入力のため、COMPASSの本数を使用します');
     }
 
+    const dateWarns = [];
     await renderBkgResult({
       source:       'COMPASS',
       bookingId:    bkg.cr49f_bookingid, // TRUCK ドレージ依頼でコンテナ情報等を読むため
@@ -3039,9 +3055,10 @@ async function searchBkg(){
       invoiceNo:    bkg.cr49f_invoice_no || '',
       vessel:       bkg.cr49f_main_ship_name || '',
       carrierName, polName, podName,
-      cyOpen:       b06Date(bkg.cr49f_cy_open),
-      cyCut:        b06Date(bkg.cr49f_cy_cut),
-      etd:          b06Date(bkg.cr49f_etd),
+      cyOpen:       compassDate(bkg, 'cr49f_cy_open', 'CY OPEN', dateWarns),
+      cyCut:        compassDate(bkg, 'cr49f_cy_cut', 'CY CUT', dateWarns),
+      etd:          compassDate(bkg, 'cr49f_etd', 'ETD', dateWarns),
+      dateWarns,
       delivery:     bkg.crcf9_delivery_location || '',
       containerQty: qty,
       qtyHtml,
@@ -3141,7 +3158,7 @@ async function renderBkgResult(b){
   const h = v => escapeXmlText(v === null || v === undefined ? '' : v);
   // NAHAは上「🚚 TRUCK 依頼」／太線／下「📄 P/O 申請」の2区画にする（他の港は従来どおり1区画）
   const isNahaZones = portFromPol(polName) === 'NAHA';
-  let html = `${isNahaZones ? '' : (b.cancelSuspect ? B06_CANCEL_WARNING_HTML : '')}
+  let html = `${isNahaZones ? '' : compassDateWarnHtml(b.dateWarns) + (b.cancelSuspect ? B06_CANCEL_WARNING_HTML : '')}
     <div class="result-title">${h(b.title)}</div>
     <div class="result-grid">
       <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${h(b.bkgNo||'—')}</div></div>
@@ -3297,7 +3314,7 @@ async function renderBkgResult(b){
 
   if(isNahaZones){
     const podShown = podName && podName !== '(未取得)' ? podName : '—';
-    html = `${b.cancelSuspect ? B06_CANCEL_WARNING_HTML : ''}
+    html = `${compassDateWarnHtml(b.dateWarns)}${b.cancelSuspect ? B06_CANCEL_WARNING_HTML : ''}
       <div class="zone zone-truck">
         <div class="zone-title">🚚 TRUCK 依頼</div>
         <div class="zone-bkg">BKG ${h(b.bkgNo || '—')} ／ INV ${h(b.invoiceNo || '—')} ／ POD ${h(podShown)}</div>
@@ -3666,7 +3683,9 @@ async function fetchTruckData(b){
   note('渡し条件', cis.some(c => c.crcf9_incoterms != null) ? 'crcf9_container_informations.crcf9_incoterms' : '');
   if(!cis.length) warns.push('このブッキングのコンテナ情報（crcf9_container_informations）がありません');
   else if(!rows.some(r => r.code || r.name)) warns.push('コンテナ情報からパッカー（購買契約→購買元）を取得できませんでした');
-  const eta = b06Date(bkg.cr49f_eta);
+  const etaWarns = [];
+  const eta = compassDate(bkg, 'cr49f_eta', 'ETA', etaWarns);
+  etaWarns.forEach(w => warns.push(`COMPASSの日付と表示が異なります（ETA: COMPASS ${w.compass} ／ 表示 ${w.used}）。COMPASS を確認してください`));
   note('ETA', bkg.cr49f_eta ? 'cr49f_bookings.cr49f_eta' : '');
   return { rows, importer, cnNo: cnNo.value, forwarder, eta, cols, warns };
 }
