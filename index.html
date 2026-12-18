@@ -39,15 +39,17 @@
     --box-method-fax-bg:  #2a1608;
     --box-method-mail-bg: #0b2416;
     --box-method-web-bg:  #0c1a2e;
-    --zone-truck-bg:     #10261a;
-    --zone-truck-border: #2f6b45;
+    --zone-truck-bg:     #2b2108;
+    --zone-truck-border: #f0a53a;
+    --truck-btn-bg:      #b86b00;
     --zone-po-bg:        #0f1d3a;
     --zone-po-border:    #2c4f8f;
     --zone-divider:      #b8bec9;
   }
   [data-theme="light"]{
-    --zone-truck-bg:     #e6f4ea;
-    --zone-truck-border: #9ccfaa;
+    --zone-truck-bg:     #fff6e0;
+    --zone-truck-border: #f0b04a;
+    --truck-btn-bg:      #b45f06;
     --zone-po-bg:        #e3eefc;
     --zone-po-border:    #9dbcec;
     --zone-divider:      #333a45;
@@ -318,7 +320,7 @@
   .ce-msg.ok{color:#3cb371;}
   /* 🚚 TRUCK ドレージ依頼（NAHA） */
   .truck-btn-row{margin:6px 0 4px;}
-  .truck-btn{background:#2e7d32;color:#fff;padding:6.4px 12.8px;font-size:10px;font-weight:800;border-radius:5px;} /* v1.35: 従来の80% */
+  .truck-btn{background:var(--truck-btn-bg, #b45f06);color:#fff;padding:7px 14px;font-size:11px;font-weight:800;border-radius:5.5px;} /* v1.36: v1.35の110%・アンバー */
   .truck-btn:disabled{background:var(--surface2);color:var(--text2);cursor:not-allowed;opacity:.8;}
   .truck-btn-note{font-size:11px;color:var(--warn);margin-left:8px;font-weight:700;}
   /* NAHA 結果の2区画（上 TRUCK・下 P/O） */
@@ -963,7 +965,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.35',
+  version:     '1.36',
   date:        '2026-12-18',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
