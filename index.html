@@ -404,6 +404,27 @@
   footer{border-top:1px solid var(--border);padding:18px 24px;text-align:center;color:var(--text3);font-size:11px;letter-spacing:1px;}
   footer span{color:var(--accent);}
 
+  /* v1.42: 結果の「B-06」アイコン → 右側の読み取り専用パネル */
+  .result-title-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .b06-peek{display:inline-flex;align-items:center;flex-shrink:0;text-transform:none;letter-spacing:0;}
+  .b06-icon{background:var(--surface2);color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:2px 7px;font-size:10px;font-weight:800;letter-spacing:.5px;cursor:pointer;line-height:1.4;}
+  .b06-icon:hover,.b06-icon.pinned{background:var(--accent);color:#fff;}
+  .b06-open-link{display:none;font-size:11px;font-weight:700;color:var(--accent);}
+  @media(max-width:899px){.b06-icon{display:none;}.b06-open-link{display:inline;}}
+  .b06-panel{position:fixed;top:0;right:0;height:100vh;width:max(50vw,560px);max-width:100vw;z-index:9000;background:var(--surface);border-left:1px solid var(--border);box-shadow:-8px 0 28px rgba(0,0,0,.35);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .22s ease;visibility:hidden;}
+  .b06-panel.open{transform:translateX(0);visibility:visible;}
+  .b06-panel-head{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;font-weight:800;color:var(--text);}
+  .b06-panel-title{flex:1;min-width:0;}
+  .b06-panel-note{font-size:10px;font-weight:700;color:var(--warn);margin-left:6px;}
+  .b06-panel-head a{font-size:11px;font-weight:700;color:var(--accent);white-space:nowrap;}
+  .b06-panel-close{display:none;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:2px 8px;font-size:12px;cursor:pointer;}
+  .b06-panel.pinned .b06-panel-close{display:inline-block;}
+  .b06-panel-body{position:relative;flex:1;min-height:0;}
+  .b06-panel-body iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden;}
+  .b06-panel-body iframe.b06-ready{visibility:visible;}
+  .b06-panel-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;font-size:13px;color:var(--text2);}
+  .b06-panel-msg.loading{opacity:.6;}
+  .b06-panel-msg a{color:var(--accent);font-weight:700;margin-left:4px;}
 </style>
 </head>
 <body>
@@ -1001,8 +1022,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.41',
-  date:        '2026-12-18',
+  version:     '1.42',
+  date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -2990,6 +3011,7 @@ async function searchBkg(){
   const keyword = document.getElementById('bkgInput').value.trim().toUpperCase();
   if(!keyword){ alert('BKG No または Invoice No を入力してください'); return; }
   clearMatch();
+  b06PanelClose(); // 前の検索の B-06 パネルは閉じる
   showResult('<div class="loading-box"><div class="spinner"></div>COMPASSを照会中...</div>');
   try {
     // ① BKG取得（BKG No または Invoice No の一致で検索）
@@ -3063,7 +3085,8 @@ async function searchBkg(){
       containerQty: qty,
       qtyHtml,
       plantAddress,
-      cancelSuspect: isB06CancelSuspect(b06Row)
+      cancelSuspect: isB06CancelSuspect(b06Row),
+      b06Found:     !!b06Row // B-06 に同じBKGの行がある時だけ「B-06」アイコンを出す
     });
 
   } catch(e) {
@@ -3137,8 +3160,129 @@ function showB06Booking(r){
     delivery:     r.leenai_delivery || '',
     containerQty: qty !== null ? String(qty) : '',
     qtyHtml:      null,
-    plantAddress: ''
+    plantAddress: '',
+    b06Found:     true
   }).catch(e => showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`));
+}
+
+// ── v1.42: B-06 読み取り専用パネル ──
+// 結果の「B-06」アイコンにマウスを0.3秒のせると、右側に B-06 の画面（読み取り専用・埋め込み表示）を出す。
+// 安全のため、B-06 から {type:'leenai-b06', state:'ready', readonly:true} が届くまで iframe は見せない。
+// 届かない（8秒）・readonly が true でない・ログインが必要 → iframe は隠したまま案内と「B-06で開く」だけ。
+const B06_SITE_URL = 'https://mhlee205.github.io/BOOKING_SCHEDULE/';
+const B06_READY_TIMEOUT_MS = 8000;
+const _b06p = { el: null, iframe: null, bkg: null, state: 'idle', pinned: false, openT: null, closeT: null, readyT: null };
+const b06OpenUrl  = bkg => B06_SITE_URL + '?bkg=' + encodeURIComponent(bkg);
+const b06EmbedUrl = bkg => B06_SITE_URL + '?view=readonly&embed=1&bkg=' + encodeURIComponent(bkg);
+const b06Narrow = () => window.innerWidth < 900;
+function b06IconHtml(bkgNo){
+  if(!bkgNo) return '';
+  const k = escapeXmlText(bkgNo), u = escapeXmlText(b06OpenUrl(bkgNo));
+  return `<span class="b06-peek"><button type="button" class="b06-icon" data-bkg="${k}" title="B-06 ブッキングスケジュールを表示（クリックで固定）"
+    onmouseenter="b06IconEnter(this)" onmouseleave="b06PanelLeave()" onclick="b06IconClick(this)">B-06</button><a class="b06-open-link" href="${u}" target="_blank" rel="noopener">B-06で開く ↗</a></span>`;
+}
+function b06PanelEnsure(){
+  if(_b06p.el) return _b06p.el;
+  const el = document.createElement('div');
+  el.id = 'b06Panel'; el.className = 'b06-panel'; el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = `<div class="b06-panel-head">
+      <div class="b06-panel-title">B-06 ブッキングスケジュール（読み取り専用）— BKG <span id="b06PanelBkg"></span><span id="b06PanelNote" class="b06-panel-note"></span></div>
+      <a id="b06PanelOpen" href="#" target="_blank" rel="noopener">B-06で開く ↗</a>
+      <button type="button" class="b06-panel-close" title="閉じる" onclick="b06PanelClose()">✕</button>
+    </div>
+    <div class="b06-panel-body"><div id="b06PanelMsg" class="b06-panel-msg"></div></div>`;
+  el.addEventListener('mouseenter', () => clearTimeout(_b06p.closeT));
+  el.addEventListener('mouseleave', b06PanelLeave);
+  document.body.appendChild(el);
+  _b06p.el = el;
+  return el;
+}
+function b06PanelMsg(html, loading){
+  const m = document.getElementById('b06PanelMsg');
+  if(!m) return;
+  m.innerHTML = html; m.style.display = html ? 'flex' : 'none'; m.classList.toggle('loading', !!loading);
+}
+// iframe は最初に開いた時に1回だけ作り、BKG が変わったら src だけ替える
+function b06PanelLoad(bkg){
+  b06PanelEnsure();
+  if(bkg === _b06p.bkg && (_b06p.state === 'loading' || _b06p.state === 'ready')) return;
+  _b06p.bkg = bkg; _b06p.state = 'loading';
+  document.getElementById('b06PanelBkg').textContent = bkg;
+  document.getElementById('b06PanelNote').textContent = '';
+  document.getElementById('b06PanelOpen').href = b06OpenUrl(bkg);
+  if(!_b06p.iframe){
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups'); // フォーム送信・上位画面の移動は不可
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.title = 'B-06 ブッキングスケジュール（読み取り専用）';
+    _b06p.el.querySelector('.b06-panel-body').appendChild(f);
+    _b06p.iframe = f;
+  }
+  _b06p.iframe.classList.remove('b06-ready');
+  b06PanelMsg('読み込み中…', true);
+  _b06p.iframe.src = b06EmbedUrl(bkg);
+  clearTimeout(_b06p.readyT);
+  _b06p.readyT = setTimeout(() => { if(_b06p.state === 'loading') b06PanelFail('unsupported'); }, B06_READY_TIMEOUT_MS);
+}
+function b06PanelFail(kind){
+  clearTimeout(_b06p.readyT);
+  _b06p.state = kind;
+  if(_b06p.iframe) _b06p.iframe.classList.remove('b06-ready');
+  const link = `<a href="${escapeXmlText(b06OpenUrl(_b06p.bkg || ''))}" target="_blank" rel="noopener">B-06で開く</a>`;
+  b06PanelMsg(kind === 'login' ? `B-06 にログインが必要です — ${link}` : `B-06 の読み取り専用表示に未対応です — ${link}`);
+}
+window.addEventListener('message', ev => {
+  const f = _b06p.iframe;
+  if(!f || ev.source !== f.contentWindow || ev.origin !== location.origin) return;
+  const d = ev.data;
+  if(!d || typeof d !== 'object' || d.type !== 'leenai-b06') return;
+  if(d.state === 'ready'){
+    if(d.readonly !== true){ b06PanelFail('unsupported'); return; }
+    if(_b06p.state !== 'loading') return; // 8秒を過ぎた ready は使わない
+    clearTimeout(_b06p.readyT);
+    _b06p.state = 'ready';
+    document.getElementById('b06PanelNote').textContent = d.bkgFound === false ? 'B-06 に該当 BKG なし' : '';
+    b06PanelMsg('');
+    f.classList.add('b06-ready');
+  } else if(d.state === 'login-required'){
+    b06PanelFail('login');
+  }
+});
+function b06PanelOpen(bkg){
+  const el = b06PanelEnsure();
+  b06PanelLoad(bkg);
+  el.classList.add('open'); el.setAttribute('aria-hidden', 'false');
+}
+function b06PanelClose(){
+  clearTimeout(_b06p.openT); clearTimeout(_b06p.closeT);
+  _b06p.pinned = false;
+  document.querySelectorAll('.b06-icon.pinned').forEach(b => b.classList.remove('pinned'));
+  if(!_b06p.el) return;
+  _b06p.el.classList.remove('open', 'pinned'); _b06p.el.setAttribute('aria-hidden', 'true');
+}
+function b06IconEnter(btn){
+  if(b06Narrow()) return;
+  clearTimeout(_b06p.closeT); clearTimeout(_b06p.openT);
+  const bkg = btn.dataset.bkg;
+  _b06p.openT = setTimeout(() => b06PanelOpen(bkg), 300);
+}
+// アイコン・パネルの外に出たら0.4秒後に閉じる（固定中は閉じない）
+function b06PanelLeave(){
+  clearTimeout(_b06p.openT);
+  if(_b06p.pinned) return;
+  clearTimeout(_b06p.closeT);
+  _b06p.closeT = setTimeout(() => { if(!_b06p.pinned) b06PanelClose(); }, 400);
+}
+// クリックで固定／解除（タッチ・小さい画面用。固定中は ✕ で閉じる）
+function b06IconClick(btn){
+  const bkg = btn.dataset.bkg;
+  if(b06Narrow()){ window.open(b06OpenUrl(bkg), '_blank', 'noopener'); return; }
+  clearTimeout(_b06p.openT); clearTimeout(_b06p.closeT);
+  if(_b06p.pinned && _b06p.bkg === bkg){ b06PanelClose(); return; }
+  b06PanelOpen(bkg);
+  _b06p.pinned = true;
+  _b06p.el.classList.add('pinned');
+  btn.classList.add('pinned');
 }
 
 // 検索結果の表示とP/O作成用のlastBkgContext設定（COMPASS・B-06共通）
@@ -3158,8 +3302,10 @@ async function renderBkgResult(b){
   const h = v => escapeXmlText(v === null || v === undefined ? '' : v);
   // NAHAは上「🚚 TRUCK 依頼」／太線／下「📄 P/O 申請」の2区画にする（他の港は従来どおり1区画）
   const isNahaZones = portFromPol(polName) === 'NAHA';
+  // 「B-06」アイコン：B-06 に同じBKGがある時だけ。NAHA は P/O 区画の見出し、他の港は結果の見出しの右端
+  const b06Icon = b.b06Found ? b06IconHtml(b.bkgNo) : '';
   let html = `${isNahaZones ? '' : compassDateWarnHtml(b.dateWarns) + (b.cancelSuspect ? B06_CANCEL_WARNING_HTML : '')}
-    <div class="result-title">${h(b.title)}</div>
+    <div class="result-title result-title-row"><span>${h(b.title)}</span>${isNahaZones ? '' : b06Icon}</div>
     <div class="result-grid">
       <div class="result-item"><div class="result-key">BKG No</div><div class="result-val">${h(b.bkgNo||'—')}</div></div>
       <div class="result-item"><div class="result-key">Invoice No</div><div class="result-val">${h(b.invoiceNo||'—')}</div></div>
@@ -3322,7 +3468,7 @@ async function renderBkgResult(b){
       </div>
       <div class="zone-divider" role="separator"></div>
       <div class="zone zone-po">
-        <div class="zone-title">📄 P/O 申請</div>
+        <div class="zone-title result-title-row"><span>📄 P/O 申請</span>${b06Icon}</div>
         ${html}
       </div>`;
   }
