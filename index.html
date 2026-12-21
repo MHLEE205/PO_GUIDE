@@ -1022,7 +1022,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.42',
+  version:     '1.43',
   date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3446,6 +3446,10 @@ async function renderBkgResult(b){
     <button class="goto-btn" style="display:none;background:var(--accent);padding:6px 13px;font-size:12px;font-weight:600;" onclick="autoFetchForm('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}')">📂 フォーム(空白)</button>
     <button class="goto-btn" style="display:none;background:var(--surface2);color:var(--text2);margin-left:8px;" onclick="scrollToCard('${matchedCards[0]}')">🔎 詳細カードを見る</button>
     <div id="autoFetchResult" style="margin-top:10px;"></div>`;
+    // カード（メール/FAX）があっても、PO_WEB EXCELに同じ港・船社のWEB行があれば引取番号の確認先として下に表示
+    if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
+      .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    html += webApplyBoxHtml(carrierName, polName, '🌐 引取番号の確認（WEB）', 'margin-top:12px;');
     setMiniFlow(3);
   } else {
     // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
@@ -5094,14 +5098,15 @@ function applyWebFilters(){
   });
 }
 
-// BKG検索でP/Oカードが無かった場合の案内（該当なしは空文字を返し、呼び出し側で従来の警告を出す）
-function webApplyBoxHtml(carrierName, polName){
+// BKG検索でP/Oカードが無かった場合の案内（カードがある場合も引取番号の確認先として使用）（該当なしは空文字を返し、呼び出し側で従来の警告を出す）
+// title/style：カードがある場合の「引取番号の確認（WEB）」表示用（省略時は従来の「WEB申請」）
+function webApplyBoxHtml(carrierName, polName, title, style){
   if(!_webApply) return '';
   const port = portFromPol(polName);
   const hits = webDisplayRows().filter(r => (!port || r.port === port) && webCarrierMatches(r.carrier, carrierName));
   if(!hits.length) return '';
-  return `<div class="web-apply-box">
-    <div class="wab-title">🌐 WEB申請</div>
+  return `<div class="web-apply-box"${style ? ` style="${style}"` : ''}>
+    <div class="wab-title">${title || '🌐 WEB申請'}</div>
     ${hits.map(r => `<div class="wab-item">
       <div class="wab-name">${escapeXmlText(r.carrier)} / ${escapeXmlText(WEB_PORT_LABEL[r.port] || r.port)} ${webMethodBadge(r.method)}</div>
       ${r.url ? `<div class="wab-sec wab-apply">
