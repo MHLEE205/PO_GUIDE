@@ -290,6 +290,16 @@
   .edit-box textarea{background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:6px;font-size:13px;outline:none;font-family:var(--font-main);}
   .edit-box textarea:focus{border-color:var(--accent);}
   .edit-box > label{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--text2);font-weight:600;}
+  /* NAHA CNC：Remark（T/S港）のボタン・確認チェック */
+  .edit-box > .memo-ts{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--text2);font-weight:600;margin-top:10px;}
+  .ts-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .ts-chip{padding:4px 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);font-size:11.5px;font-weight:700;cursor:pointer;font-family:var(--font-main);}
+  .ts-chip:hover{border-color:var(--accent);color:var(--text);}
+  .ts-chip.on{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .ts-confirm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;font-weight:700;color:var(--text);cursor:pointer;}
+  .ts-confirm input{width:16px;height:16px;cursor:pointer;}
+  .ts-confirm .ts-warn{font-size:11px;font-weight:700;color:#ea580c;}
+  #poAutoBtn:disabled{opacity:.45;cursor:not-allowed;}
 
   /* ── 送信先 案内ボックス ── */
   .contact-box{border-radius:8px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
@@ -1037,7 +1047,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.46',
+  version:     '1.47',
   date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -1352,6 +1362,47 @@ function parseVslVoy(raw){
 // 検索結果の「送信前に確認・修正」欄からの入力をlastBkgContextへ反映
 function updateBkgField(key, value){
   if(lastBkgContext) lastBkgContext[key] = value;
+}
+
+// ── NAHA CNC：Remark 欄の T/S港（ボタンの一覧はこの表1か所。value:null は「直接入力」） ──
+const CNC_NAHA_TS_OPTIONS = [
+  { label:'QINGDAO, CHINA',    value:'(via QINGDAO, CHINA)' },
+  { label:'PUSAN, KOREA',      value:'(via PUSAN, KOREA)' },
+  { label:'KAOHSIUNG, TAIWAN', value:'(via KAOHSIUNG, TAIWAN)' },
+  { label:'T/Sなし',           value:'' },
+  { label:'直接入力',          value:null },
+];
+// 強調するボタン：manual=true（手で修正）なら「直接入力」、それ以外は今のRemarkと同じ値のボタン（無ければ「直接入力」）
+function cncNahaTsHighlight(manual){
+  const memo = lastBkgContext ? String(lastBkgContext.memo || '').trim() : '';
+  let idx = manual ? -1 : CNC_NAHA_TS_OPTIONS.findIndex(o => o.value !== null && o.value === memo);
+  if(idx < 0) idx = CNC_NAHA_TS_OPTIONS.findIndex(o => o.value === null);
+  document.querySelectorAll('#tsChips .ts-chip').forEach(b => b.classList.toggle('on', Number(b.dataset.tsIdx) === idx));
+}
+function cncNahaTsSetChecked(checked){
+  if(lastBkgContext) lastBkgContext.tsChecked = !!checked;
+  const cb = document.getElementById('tsConfirm');
+  if(cb && cb.checked !== !!checked) cb.checked = !!checked;
+  const btn = document.getElementById('poAutoBtn');
+  if(btn){ btn.disabled = !checked; btn.title = checked ? '' : 'T/S港を確認してください'; }
+}
+function cncNahaTsPick(i){
+  const o = CNC_NAHA_TS_OPTIONS[i];
+  const ta = document.getElementById('editMemo');
+  if(!o || !ta) return;
+  if(o.value === null){ // 直接入力：内容はそのまま、欄にカーソル
+    document.querySelectorAll('#tsChips .ts-chip').forEach(b => b.classList.toggle('on', Number(b.dataset.tsIdx) === i));
+    ta.focus();
+    return;
+  }
+  ta.value = o.value;
+  updateBkgField('memo', o.value);
+  cncNahaTsHighlight();
+  cncNahaTsSetChecked(true); // ボタンを選んだ＝確認したとみなす
+}
+function cncNahaTsEdited(){
+  cncNahaTsHighlight(true);
+  cncNahaTsSetChecked(true); // 手で修正した＝確認したとみなす
 }
 function updatePickupDate(value){
   if(!lastBkgContext) return;
@@ -3385,7 +3436,9 @@ async function renderBkgResult(b){
       containerQty: containerQty || '',
       port:         matchedPort,
       carrierKey:   matchedKey,
-      memo:         isTatsumiOsaka ? '恐れ入りますが、受領後ご返信をお願いいたします。' : '', // 辰巳商会フォームの「要望事項」欄デフォルト文言
+      // 辰巳商会フォームの「要望事項」欄デフォルト文言／NAHA CNC は Remark（T/S港）の初期値 (via QINGDAO, CHINA)
+      memo:         isTatsumiOsaka ? '恐れ入りますが、受領後ご返信をお願いいたします。' : (matchedPort === 'NAHA' && matchedKey === 'CNC') ? CNC_NAHA_TS_OPTIONS[0].value : '',
+      tsChecked:    false, // NAHA CNC：T/S港の確認チェック（新しい検索ごとに未確認へ戻す）
       // 陸揚港（T/S）欄。TOKYO YANGMINGフォームは通常KAOHSIUNG T/S固定、TOKYO HAPAGフォーム（荷揚げ港）は仕向地と同じ値が初期値。いずれも編集可
       dischargePort: matchedKey === 'HAPAG-LLOYD' ? (podName === '(未取得)' ? '' : podName) : 'KAOHSIUNG',
       staffName:    getStaffName(), // 担当者名欄。ログイン中のCOMPASSアカウント名をデフォルトにし、編集可能
@@ -3471,12 +3524,18 @@ async function renderBkgResult(b){
           : isCncNaha ? 'Excelの「Remark」欄に入力されます。経由港など（例：(via QINGDAO, CHINA)）'
           : '「要望事項」欄に印字されます。1行のみ';
         const rows = (isYangmingTokyo || isKmtcTokyo) ? 3 : (isCncKobeGroup || isHapagKobe) ? 2 : 1;
+        if(isCncNaha) return `<div class="memo-ts">メモ（${note}）
+        <div class="ts-chips" id="tsChips">${CNC_NAHA_TS_OPTIONS.map((o, i) => `<button type="button" class="ts-chip" data-ts-idx="${i}" onclick="cncNahaTsPick(${i})">${escapeXmlText(o.label)}</button>`).join('')}</div>
+        <textarea id="editMemo" rows="${rows}" style="width:100%;resize:vertical;" placeholder="例：(via QINGDAO, CHINA)" oninput="updateBkgField('memo', this.value); cncNahaTsEdited()">${escapeXmlText(lastBkgContext.memo || '')}</textarea>
+        <label class="ts-confirm"><input type="checkbox" id="tsConfirm" onchange="cncNahaTsSetChecked(this.checked)"> T/S港を確認しました <span class="ts-warn">初期値は QINGDAO です。申請前に確認してください</span></label>
+      </div>`;
         return `<label style="display:block;margin-top:10px;">メモ（${note}）
         <textarea id="editMemo" rows="${rows}" style="width:100%;resize:vertical;" placeholder="例：特殊コンテナにつき当日ピック希望" oninput="updateBkgField('memo', this.value)">${escapeXmlText(lastBkgContext.memo || '')}</textarea>
       </label>`;
       })()}
     </div>`;
-    html += `<button class="btn btn-primary" style="background:var(--accent2);margin:2px 8px 2px 0;padding:9px 18px;font-size:10px;font-weight:800;border-radius:6px;" onclick="autoFillDirect('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}', this)"><span style="font-size:11px;">📝</span> <span style="font-size:11.5px;">P/O自動作成(MAIL,FAX)</span></button>
+    const needTsCheck = matchedPort === 'NAHA' && matchedKey === 'CNC'; // T/S港の確認チェックまでP/O自動作成を押せない
+    html += `<button id="poAutoBtn" class="btn btn-primary"${needTsCheck ? ' disabled title="T/S港を確認してください"' : ''} style="background:var(--accent2);margin:2px 8px 2px 0;padding:9px 18px;font-size:10px;font-weight:800;border-radius:6px;" onclick="autoFillDirect('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}', this)"><span style="font-size:11px;">📝</span> <span style="font-size:11.5px;">P/O自動作成(MAIL,FAX)</span></button>
     <button class="goto-btn" style="display:none;background:var(--accent);padding:6px 13px;font-size:12px;font-weight:600;" onclick="autoFetchForm('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}')">📂 フォーム(空白)</button>
     <button class="goto-btn" style="display:none;background:var(--surface2);color:var(--text2);margin-left:8px;" onclick="scrollToCard('${matchedCards[0]}')">🔎 詳細カードを見る</button>
     <div id="autoFetchResult" style="margin-top:10px;"></div>`;
@@ -3485,6 +3544,7 @@ async function renderBkgResult(b){
       html += `<div class="step-divider" role="separator"><div class="sd-mid"><span class="sd-arrow">↓</span><span class="sd-note">${viaMail ? 'メール' : 'FAX'}で申請した後</span></div></div>` + webCheckBox;
     }
     setMiniFlow(3);
+    if(needTsCheck) setTimeout(() => cncNahaTsHighlight(), 0); // 描画後に初期値（QINGDAO）のボタンを強調
   } else {
     // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
     // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
