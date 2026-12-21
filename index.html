@@ -268,6 +268,13 @@
   .mf-step.active{background:var(--box-active-bg);border-color:var(--accent);color:var(--text);}
   .mf-step.done{background:#0a1f12;border-color:#1c5c37;color:#4ade80;}
   .mf-arrow{color:var(--text3);font-size:12px;}
+  .mf-step.mf-skip{opacity:.35;}
+  /* P/O申請不要（P_O_NOT_REQUIRED）の案内 */
+  .po-not-required{border:2px solid #dc2626;border-left-width:8px;border-radius:8px;background:rgba(220,38,38,.10);padding:14px 18px;margin:12px 0;}
+  .po-not-required .pnr-title{font-size:20px;font-weight:900;letter-spacing:1px;color:#f87171;}
+  .po-not-required .pnr-note{margin-top:6px;font-size:13px;font-weight:700;color:var(--text);}
+  [data-theme="light"] .po-not-required{background:#fef2f2;}
+  [data-theme="light"] .po-not-required .pnr-title{color:#b91c1c;}
 
   /* ── 送信前 確認・修正フォーム ── */
   .edit-box{background:var(--box-edit-bg);border:1px solid var(--accent);border-radius:8px;padding:14px 16px;margin-bottom:16px;}
@@ -1028,7 +1035,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.44',
+  version:     '1.45',
   date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -1109,6 +1116,7 @@ function setMiniFlow(n){
     const el = document.getElementById('mfStep'+i);
     if(!el) continue;
     el.classList.remove('active','done');
+    el.classList.remove('mf-skip');
     if(i<n) el.classList.add('done');
     else if(i===n) el.classList.add('active');
   }
@@ -3342,7 +3350,21 @@ async function renderBkgResult(b){
     </div>`;
   }
 
-  if(matchedCards.length > 0){
+  const poNotReq = poNotRequiredEntry(carrierName, polName);
+  document.querySelectorAll('#miniFlow .mf-skip').forEach(el => el.classList.remove('mf-skip')); // 前回の申請不要表示を戻す
+  if(poNotReq){
+    // P/O申請不要（ドレー会社が直接申請する等）：カード警告・WEB申請・修正欄・P/O自動作成は出さない（関数は残す）
+    html += `<div class="po-not-required">
+      <div class="pnr-title">🚫 P/O 申請不要</div>
+      <div class="pnr-note">${h(poNotReq.port)} の ${h(poNotReq.carrier)} は ${h(poNotReq.note)}。こちらからの申請は不要です。</div>
+    </div>`;
+    // PO_WEB EXCELに同じ港・船社のWEB行があれば参考として表示
+    if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
+      .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    html += webApplyBoxHtml(carrierName, polName, '🌐 引取番号の確認（WEB）');
+    setMiniFlow(3);
+    for(let i = 3; i <= 5; i++){ const el = document.getElementById('mfStep' + i); if(el){ el.classList.remove('active'); el.classList.add('mf-skip'); } }
+  } else if(matchedCards.length > 0){
     const firstCard   = document.getElementById(matchedCards[0]);
     const matchedPort = firstCard.dataset.port;
     const matchedKey  = firstCard.dataset.carrierKey;
@@ -5108,6 +5130,16 @@ function applyWebFilters(){
     const searchOk = !q || webCompact(c.dataset.webCarrier).includes(q);
     c.classList.toggle('hidden', !(portOk && searchOk));
   });
+}
+
+// P/O申請不要の港・船社（ドレー会社が直接申請する等）。追加はこの表に1行。船社名の照合はWEB申請と同じ規則（別名・単語単位）
+const P_O_NOT_REQUIRED = [
+  { port:'NAHA', carrier:'ONE', note:'ドレー会社が直接申請します' },
+];
+function poNotRequiredEntry(carrierName, polName){
+  const port = portFromPol(polName);
+  if(!port) return null;
+  return P_O_NOT_REQUIRED.find(e => e.port === port && webCarrierMatches(e.carrier, carrierName)) || null;
 }
 
 // BKG検索でP/Oカードが無かった場合の案内（カードがある場合も引取番号の確認先として使用）（該当なしは空文字を返し、呼び出し側で従来の警告を出す）
