@@ -289,6 +289,12 @@
   /* BKG検索結果の申請方法：FAX＝オレンジ／メール＝グリーン／WEB＝ブルーの色分けで一目で区別できるようにする */
   .contact-box.mail{background:var(--box-method-mail-bg);border:2px solid var(--method-mail);border-left-width:8px;}
   .contact-box.fax{background:var(--box-method-fax-bg);border:2px solid var(--method-fax);border-left-width:8px;}
+  /* カード（①メール/FAX申請）と②引取番号の確認（WEB）の間の区切り */
+  .step-divider{display:flex;align-items:center;gap:12px;margin:22px 0 18px;}
+  .step-divider::before,.step-divider::after{content:'';flex:1;height:2px;background:var(--text3);opacity:.55;}
+  .step-divider .sd-mid{display:flex;align-items:center;gap:8px;white-space:nowrap;}
+  .step-divider .sd-arrow{font-size:22px;font-weight:800;line-height:1;color:var(--text);}
+  .step-divider .sd-note{font-size:11.5px;font-weight:700;color:var(--text2);}
   .contact-box .cb-label{display:inline-block;font-size:14px;font-weight:800;letter-spacing:1px;color:#fff;padding:3px 14px;border-radius:20px;margin-bottom:6px;}
   .contact-box.mail .cb-label{background:var(--method-mail);}
   .contact-box.fax .cb-label{background:var(--method-fax);}
@@ -1022,7 +1028,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.43',
+  version:     '1.44',
   date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3362,7 +3368,11 @@ async function renderBkgResult(b){
       itemName:     'WASTE PAPER(古紙)', // 品名欄。YANGMING/INTERASIA大阪フォームで使用。通常はWASTE PAPER(古紙)だがUSED CLOTHING(古着)等に編集可
       vanningPlace: vanningPlace // バン詰め場所欄。TOKYO YANGMING/TOKYO KMTCフォームで使用、編集可。COMPASSの営業所住所があれば市区まで自動反映
     };
-    html += contactBoxHtml(firstCard);
+    // カード（メール/FAX）があっても、PO_WEB EXCELに同じ港・船社のWEB行があれば引取番号の確認先として下に表示（①申請 → ②確認）
+    if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
+      .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    const webCheckBox = webApplyBoxHtml(carrierName, polName, '② 🌐 引取番号の確認（WEB）');
+    html += contactBoxHtml(firstCard, webCheckBox ? '① ' : '');
     html += `<div class="edit-box edit-watermark">
       <div class="edit-box-title">✏️ 送信前に確認・修正（${b.source === 'B06' ? 'B-06' : 'COMPASS'}にない情報や誤りはここで直接入力してください）</div>
       <div class="edit-grid">
@@ -3446,10 +3456,10 @@ async function renderBkgResult(b){
     <button class="goto-btn" style="display:none;background:var(--accent);padding:6px 13px;font-size:12px;font-weight:600;" onclick="autoFetchForm('${matchedPort}','${matchedKey.replace(/'/g,"\\'")}')">📂 フォーム(空白)</button>
     <button class="goto-btn" style="display:none;background:var(--surface2);color:var(--text2);margin-left:8px;" onclick="scrollToCard('${matchedCards[0]}')">🔎 詳細カードを見る</button>
     <div id="autoFetchResult" style="margin-top:10px;"></div>`;
-    // カード（メール/FAX）があっても、PO_WEB EXCELに同じ港・船社のWEB行があれば引取番号の確認先として下に表示
-    if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
-      .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
-    html += webApplyBoxHtml(carrierName, polName, '🌐 引取番号の確認（WEB）', 'margin-top:12px;');
+    if(webCheckBox){
+      const viaMail = !!firstCard.querySelector('.method-badge.method-mail');
+      html += `<div class="step-divider" role="separator"><div class="sd-mid"><span class="sd-arrow">↓</span><span class="sd-note">${viaMail ? 'メール' : 'FAX'}で申請した後</span></div></div>` + webCheckBox;
+    }
     setMiniFlow(3);
   } else {
     // P/Oカードが無い場合のみ、WEB申請に該当があれば案内を出す（該当なしは従来どおりの警告）
@@ -3488,7 +3498,9 @@ function spLoadErrorHtml(){
 }
 
 // マッチしたカードから送信方法（メール／FAX）と宛先を抜き出して案内ボックスを作る
-function contactBoxHtml(cardEl){
+// step：WEBの引取番号確認が続く場合の順番表示（'① '）。通常は空
+function contactBoxHtml(cardEl, step){
+  const st = step || '';
   const isMail = !!cardEl.querySelector('.method-badge.method-mail');
   const mailLink = cardEl.querySelector('a[href^="mailto:"]');
   let faxTo = null;
@@ -3505,20 +3517,20 @@ function contactBoxHtml(cardEl){
   const telHtml = tel ? `<div class="cb-tel">TEL. ${escapeXmlText(tel)} <span>（参考）</span></div>` : '';
   if(isMail && mailLink){
     return `<div class="contact-box mail">
-      <div><div class="cb-label">📧 メール申請</div><div class="cb-val"><a href="${mailLink.getAttribute('href')}">${mailLink.textContent.trim()}</a></div>${telHtml}</div>
+      <div><div class="cb-label">${st}📧 メール申請</div><div class="cb-val"><a href="${mailLink.getAttribute('href')}">${mailLink.textContent.trim()}</a></div>${telHtml}</div>
     </div>`;
   }
   if(faxNos.length){
     return `<div class="contact-box fax">
       <div>
-        <div class="cb-label">📠 FAX申請</div>
+        <div class="cb-label">${st}📠 FAX申請</div>
         ${faxTo ? `<div class="cb-val" style="font-size:13px;font-weight:700;margin-bottom:2px;">${faxTo}</div>` : ''}
         <div class="cb-val"><span class="cb-prefix">FAX.</span> ${faxNos.join(' / ')}</div>
         ${telHtml}
       </div>
     </div>`;
   }
-  return `<div class="contact-box ${isMail ? 'mail' : 'fax'}"><div><div class="cb-label">ℹ️ 送信先（${isMail ? 'メール' : 'FAX'}）</div><div class="cb-val" style="font-size:13px;">下の「詳細カードを見る」またはPO EXCEL.xlsxで確認してください</div></div></div>`;
+  return `<div class="contact-box ${isMail ? 'mail' : 'fax'}"><div><div class="cb-label">${st}ℹ️ 送信先（${isMail ? 'メール' : 'FAX'}）</div><div class="cb-val" style="font-size:13px;">下の「詳細カードを見る」またはPO EXCEL.xlsxで確認してください</div></div></div>`;
 }
 
 // ── カードマッチング ──
