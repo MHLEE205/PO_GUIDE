@@ -297,11 +297,13 @@
   .contact-box.mail{background:var(--box-method-mail-bg);border:2px solid var(--method-mail);border-left-width:8px;}
   .contact-box.fax{background:var(--box-method-fax-bg);border:2px solid var(--method-fax);border-left-width:8px;}
   /* カード（①メール/FAX申請）と②引取番号の確認（WEB）の間の区切り */
-  .step-divider{display:flex;align-items:center;gap:12px;margin:22px 0 18px;}
-  .step-divider::before,.step-divider::after{content:'';flex:1;height:2px;background:var(--text3);opacity:.55;}
-  .step-divider .sd-mid{display:flex;align-items:center;gap:8px;white-space:nowrap;}
-  .step-divider .sd-arrow{font-size:22px;font-weight:800;line-height:1;color:var(--text);}
-  .step-divider .sd-note{font-size:11.5px;font-weight:700;color:var(--text2);}
+  .step-divider{display:flex;align-items:center;gap:14px;margin:30px 0 26px;}
+  .step-divider::before,.step-divider::after{content:'';flex:1;height:3px;border-radius:2px;background:#3b82f6;opacity:.75;}
+  [data-theme="light"] .step-divider::before,[data-theme="light"] .step-divider::after{background:#2563eb;opacity:.6;}
+  .step-divider .sd-mid{display:flex;align-items:center;gap:10px;white-space:nowrap;}
+  .step-divider .sd-arrow{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:50%;background:#1d4ed8;color:#fff;font-size:28.6px;font-weight:900;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.25);}
+  .step-divider .sd-note{font-size:15px;font-weight:800;color:#1e3a8a;background:#dbeafe;padding:4px 12px;border-radius:999px;}
+  [data-theme="light"] .step-divider .sd-note{background:#bfdbfe;}
   .contact-box .cb-label{display:inline-block;font-size:14px;font-weight:800;letter-spacing:1px;color:#fff;padding:3px 14px;border-radius:20px;margin-bottom:6px;}
   .contact-box.mail .cb-label{background:var(--method-mail);}
   .contact-box.fax .cb-label{background:var(--method-fax);}
@@ -1035,7 +1037,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.45',
+  version:     '1.46',
   date:        '2026-12-21',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
