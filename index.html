@@ -379,6 +379,12 @@
   .truck-fixed.on{color:var(--text);}
   .truck-warn{font-size:13px;margin:8px 0;}
   .truck-note-warn{font-size:12.5px;color:var(--warn);margin:6px 0;}
+  /* v1.52: 引取番号メール（LITTLE WING カードの右上ボタン・プレビュー窓） */
+  .truck-lwmail{margin-left:auto;font-size:12.5px;font-weight:800;padding:4px 12px;border-radius:6px;border:1px solid var(--method-mail);background:var(--method-mail);color:#fff;cursor:pointer;font-family:var(--font-main);}
+  .truck-lwmail:disabled{opacity:.45;cursor:not-allowed;}
+  .lw-overlay{z-index:10001;}
+  .lw-box{width:640px;}
+  .lw-box textarea{width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:6px;font-size:13px;line-height:1.55;font-family:var(--font-main);resize:vertical;}
   /* v1.51: 文面が無い POL / POD / パッカー の警告（コメント欄のすぐ上） */
   .truck-miss{background:#fff7ed;border:2px solid #f97316;border-left-width:6px;border-radius:8px;padding:8px 12px;margin:4px 0 8px;color:#7c2d12;}
   .truck-miss-title{font-size:14px;font-weight:800;color:#c2410c;margin-bottom:4px;}
@@ -1056,7 +1062,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.51',
+  version:     '1.52',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3001,11 +3007,11 @@ async function createMailDraft(to, cc, subject, bodyText, attachmentBytes, attac
       body: { contentType:'HTML', content: htmlBody },
       toRecipients: String(to||'').split(/[,;\s]+/).filter(Boolean).map(a=>({ emailAddress: { address: a } })),
       ccRecipients: cc ? cc.split(',').map(a=>a.trim()).filter(Boolean).map(a=>({emailAddress:{address:a}})) : [],
-      attachments: [{
+      attachments: attachmentBytes ? [{
         '@odata.type': '#microsoft.graph.fileAttachment',
         name: attachmentName,
         contentBytes: arrayBufferToBase64(attachmentBytes)
-      }]
+      }] : [] // 添付なし（TRUCK 引取番号メール）
     })
   });
   if(!res.ok){
@@ -3864,7 +3870,8 @@ async function parseTruckMaster(bytes){
     const name = cell(r, 'A');
     if(!name) break;
     trucks.push({ name, packers: cell(r, 'B').split(';').map(s => webTrim(s).toUpperCase()).filter(Boolean),
-      tel: cell(r, 'C'), fax: cell(r, 'D'), note: cell(r, 'E') });
+      tel: cell(r, 'C'), fax: cell(r, 'D'), note: cell(r, 'E'),
+      mailTo: cell(r, 'F'), mailCc: cell(r, 'G'), mailBody: raw(r, 'H').trim() }); // F〜H: 引取番号メール（TO・CC・本文の型）v1.52〜
   }
   const comments = [];
   const maxRow = Math.max(0, ...Object.keys(rows).map(Number));
@@ -3935,6 +3942,7 @@ async function fetchTruckData(b){
       key: (pcs[c._crcf9_purchase_contract_id_value] || {})._cr49f_packer_id_value || packerName || code.value || '(パッカー未設定)',
       code: code.value, name: packerName,
       item: it.value || truckFv(c, '_crcf9_item_id_value') || '',
+      itemJp: truckPick(items[c._crcf9_item_id_value], ['crcf9_item_japan']).value, // 品名（日本語）：引取番号メール用
       type: String(c.crcf9_type || '').trim(),
       van: c.crcf9_work_date ? String(c.crcf9_work_date).substring(0, 10) : '',
       inco: String(c.crcf9_incoterms == null ? '' : (truckFv(c, 'crcf9_incoterms') || c.crcf9_incoterms)).trim() // 渡し条件（港 / 店頭 / 店頭渡(他社通関)）
@@ -4209,6 +4217,7 @@ function openTruckDialogWith(ctx, data, master){
   renderTruckDialog();
 }
 function closeTruckDialog(){
+  closeLwMail();
   const ov = document.getElementById('truckOverlay');
   if(ov){ ov.hidden = true; ov.innerHTML = ''; }
 }
@@ -4272,6 +4281,7 @@ function renderTruckDialog(){
         <span>${h(t.name)}</span><span class="truck-fax">FAX ${h(t.fax || '（未登録）')}</span>
         ${order.length > 1 && no >= 0 ? `<span class="truck-order">${no + 1}枚目</span>` : ''}
         ${t.checked ? '' : '<span class="truck-hint">（チェックなし・送りません）</span>'}
+        ${truckIsLwMail(t) ? `<button type="button" class="truck-lwmail" onclick="openLwMail(${st.trucks.indexOf(t)})" ${truckRowsFor(t.name).length ? '' : 'disabled title="パッカーにチェックを入れてください"'}>📧 引取番号メール</button>` : ''}
       </div>
       ${t.note ? `<div class="truck-hint truck-card-note">${h(t.note)}</div>` : ''}
       ${rows}
@@ -4328,6 +4338,107 @@ function renderTruckDialog(){
     </div>
     <details class="truck-cols"><summary>詳細</summary>COMPASSの確定データで作成します（${h(st.ctx.carrier)}）${colsNote ? `<br>COMPASS列 — ${colsNote}` : ''}</details>
   </div>`;
+}
+// ── v1.52: 引取番号メール（元ツール booking_mailer の do_lw_mail_direct と同じ文面。Outlookの下書きを作るだけ・自動送信しない） ──
+// 対象のTRUCK会社 = マスター E列（備考）が「引取番号メール発送」の会社（会社名では判定しない）
+const truckIsLwMail = t => /引取番号メール/.test(String(t && t.note || ''));
+const LEENAI_MAIL_FOOTER = '✦ Powered by LEENAI Automation System';
+// パッカーの和名：マスター文面のあいさつ行「<ふじ産業様の…>」から（同じPOL・PODの行を優先）。無ければCOMPASSのパッカー名
+function truckPackerJp(ctx, r, master){
+  const cd = truckNorm(r.code || r.name);
+  const pol = String(ctx.pol || '').toUpperCase(), pod = String(ctx.pod || '').toUpperCase();
+  if(cd){
+    const cands = (master?.comments || []).filter(t => { const p = truckNorm(t.packer); return p && (p.includes(cd) || cd.includes(p)) && /^\s*<(.+?)様/.test(t.comment || ''); });
+    const podOk = t => { const rp = t.pod.toUpperCase(); return !rp || pod.includes(rp) || rp.includes(pod); };
+    const best = cands.find(t => (!t.pol || t.pol.toUpperCase() === pol) && podOk(t)) || cands.find(t => !t.pol || t.pol.toUpperCase() === pol) || cands[0];
+    if(best) return best.comment.match(/^\s*<(.+?)様/)[1].trim();
+  }
+  return String(r.name || r.code || '').trim();
+}
+function buildLwMail(ctx, rows, truck, master){
+  const split = v => String(v || '').split(';').map(x => x.trim()).filter(Boolean);
+  const pod = String(ctx.pod || '').toUpperCase();
+  const country = (PORT_COUNTRY[pod] || '') + ' ' + pod;
+  const weight = /KOREA|TAIWAN/.test(country) ? '23MT未満' : '25MT未満';
+  const itemJp = r => r.itemJp || (r.item ? truckItemJp(r.item) : '');
+  const pkr = [], items = [];
+  rows.forEach(r => { const n = truckPackerJp(ctx, r, master); if(n && !pkr.includes(n)) pkr.push(n); const i = itemJp(r); if(i && !items.includes(i)) items.push(i); });
+  const vans = rows.map(r => r.van).filter(v => truckDate(v)).sort();
+  const dStr = vans.length ? (d => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`)(truckDate(vans[0])) : '';
+  // 品名は元ツールと同じく1件目の行のもの（複数品名でも1つ）
+  const line2 = `${pkr.join('・')}様　${items[0] || ''}　${rows.length}本` + (dStr ? `(${dStr}出荷)` : '');
+  const indo = truckIsIndo(pod);
+  let range = '';
+  if(indo){
+    const byDay = new Map();
+    rows.forEach(r => { if(!truckDate(r.van)) return; const k = itemJp(r) || r.item || ''; if(!byDay.has(r.van)) byDay.set(r.van, new Map()); const m = byDay.get(r.van); m.set(k, (m.get(k) || 0) + 1); });
+    range = [...byDay.keys()].sort().map(d => `- ${truckFmtD(d)} ${[...byDay.get(d)].filter(([k]) => k).map(([k, n]) => `${k} ${n}本`).join('、')}`.trim()).join('\n');
+  } else if(truckDate(ctx.cyOpen) && truckDate(ctx.cyCut)){
+    range = `${truckFmtD(ctx.cyOpen)}〜${truckFmtD(truckPrevBizDay(ctx.cyCut))}まで`;
+  }
+  const block = [`BKG＃${ctx.bkgNo || ''}`, line2, weight];
+  if(range) block.push(range);
+  if(indo) block.push('※インドネシア向けCOTECNA検査あり');
+  let all;
+  const tpl = String(truck.mailBody || '').trim();
+  if(tpl){
+    const L = tpl.split(/\r?\n/);
+    const bi = L.findIndex(l => l.trim().toUpperCase().startsWith('BKG')), mi = L.findIndex(l => l.includes('MT未満'));
+    if(bi >= 0 && mi >= 0){
+      let end = mi + 1;
+      while(end < L.length && L[end].trim()) end++;
+      all = L.slice(0, bi).concat(block, L.slice(end));
+    } else all = block.concat([''], L);
+  } else all = block;
+  return { to: split(truck.mailTo), cc: split(truck.mailCc), subject: `引取番号のご連絡　BKG#${ctx.bkgNo || ''}　${line2}`, body: all.join('\n') + '\n\n' + LEENAI_MAIL_FOOTER };
+}
+function openLwMail(i){
+  const st = _truckDlg; if(!st) return;
+  const t = st.trucks[i], rows = truckRowsFor(t.name);
+  if(!rows.length) return;
+  const m = buildLwMail(st.ctx, rows, t, st.master);
+  const h = s => escapeXmlText(s == null ? '' : String(s));
+  let ov = document.getElementById('lwMailOverlay');
+  if(!ov){ ov = document.createElement('div'); ov.id = 'lwMailOverlay'; ov.className = 'ce-overlay lw-overlay'; document.body.appendChild(ov); }
+  ov.hidden = false;
+  ov.innerHTML = `<div class="ce-box lw-box" role="dialog" aria-label="引取番号メール">
+    <h3>📧 引取番号メール（${h(t.name)}）</h3>
+    <div class="ce-sub">Outlook の下書きを作成します（自動送信はしません）。内容は修正できます。</div>
+    ${m.to.length ? '' : `<div class="truck-note-warn">⚠️ TO が未登録です（${h(TRUCK_EXCEL_NAME)} の F列）</div>`}
+    <label>TO（; 区切り）</label><input id="lwTo" value="${h(m.to.join('; '))}">
+    <label>CC（; 区切り）</label><input id="lwCc" value="${h(m.cc.join('; '))}">
+    <label>件名</label><input id="lwSubj" value="${h(m.subject)}">
+    <label>本文</label><textarea id="lwBody" rows="14">${h(m.body)}</textarea>
+    <div class="ce-msg" id="lwMsg"></div>
+    <div class="ce-actions">
+      <button class="ce-cancel" type="button" onclick="closeLwMail()">キャンセル</button>
+      <button class="ce-save" type="button" id="lwOkBtn" onclick="createLwDraft(this)">📝 Outlook下書きを作成</button>
+    </div>
+  </div>`;
+}
+function closeLwMail(){ const ov = document.getElementById('lwMailOverlay'); if(ov){ ov.hidden = true; ov.innerHTML = ''; } }
+async function createLwDraft(btnEl){
+  const v = id => document.getElementById(id).value;
+  const to = v('lwTo').split(/[;,]/).map(x => x.trim()).filter(Boolean);
+  const cc = v('lwCc').split(/[;,]/).map(x => x.trim()).filter(Boolean);
+  const msg = document.getElementById('lwMsg');
+  if(!to.length){ msg.className = 'ce-msg error'; msg.textContent = 'TO を入力してください'; return; }
+  btnEl.disabled = true; btnEl.textContent = '⏳ 下書き作成中...';
+  const win = window.open('', '_blank'); // ポップアップブロック回避（クリック直後に開く）
+  try {
+    const draft = await createMailDraft(to.join(';'), cc.join(','), v('lwSubj'), v('lwBody'), null, null);
+    const itemId = extractOwaItemId(draft.webLink);
+    const draftsUrl = 'https://outlook.office.com/mail/drafts';
+    const openUrl = itemId ? `https://outlook.office365.com/mail/deeplink/compose/${encodeURIComponent(itemId)}?ItemID=${encodeURIComponent(itemId)}&exvsurl=1` : (draft.webLink || draftsUrl);
+    if(win) win.location.href = openUrl;
+    msg.className = 'ce-msg ok';
+    msg.innerHTML = `✅ 下書きを作成しました（送信は Outlook で確認してから）。 <a href="${openUrl}" target="_blank" rel="noopener">📝 もう一度開く</a> ・ <a href="${draftsUrl}" target="_blank" rel="noopener">📁 下書きフォルダ</a>`;
+    btnEl.textContent = '✅ 作成済み';
+  } catch(e) {
+    if(win) win.close();
+    msg.className = 'ce-msg error'; msg.textContent = '下書き作成エラー: ' + e.message;
+    btnEl.disabled = false; btnEl.textContent = '📝 Outlook下書きを作成';
+  }
 }
 // コメントのタブ切替（再描画しない：入力中の内容はそのまま）
 function truckCmtTab(btn, name){
