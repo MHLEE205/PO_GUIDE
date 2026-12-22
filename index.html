@@ -1077,7 +1077,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.56',
+  version:     '1.57',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3904,6 +3904,16 @@ const truckPick = (rec, names) => {
   return { col: '', value: '' };
 };
 const truckFv = (rec, col) => (rec && rec[col + '@OData.Community.Display.V1.FormattedValue']) || '';
+// v1.57: 正式な会社名（「株式会社〇〇」等）の列を探す。列名が決まっていないため、レコードの文字列の値から会社の形の名前を選ぶ
+// （列名に name / company / official / formal を含む列を優先）。使った列名は画面の「詳細」とコンソールに出す
+const TRUCK_COMPANY_RE = /株式会社|有限会社|合同会社|合資会社|合名会社|（株）|\(株\)|㈱|（有）|\(有\)|㈲/;
+function truckFormalName(rec){
+  if(!rec) return { col: '', value: '' };
+  const cands = Object.keys(rec).filter(k => !k.startsWith('_') && !k.includes('@') && typeof rec[k] === 'string' && TRUCK_COMPANY_RE.test(rec[k]));
+  const pri = k => /official|formal|company|corp|name/i.test(k) ? 0 : 1;
+  cands.sort((a, b) => pri(a) - pri(b));
+  return cands.length ? { col: cands[0], value: rec[cands[0]].trim() } : { col: '', value: '' };
+}
 async function fetchTruckData(b){
   const cols = {};      // 実際に値を取れた列名（画面下に表示・確認用）
   const warns = [];
@@ -3937,10 +3947,13 @@ async function fetchTruckData(b){
     note('IMPORTER', bn.col ? 'cr49f_sale_contracts._cr49f_buyer_id_value → cr49f_buyers.' + bn.col : '');
   }
   // 乙仲
-  let forwarder = '';
+  let forwarder = '', forwarderFormal = '';
   if(bkg._cr49f_fowarder_id_value){
     const fw = await getOne('乙仲', `crcf9_customses(${bkg._cr49f_fowarder_id_value})`);
     const fn = truckPick(fw, ['crcf9_forwarder']);
+    const ff = truckFormalName(fw); // v1.57: PDF の 乙仲 は正式な会社名（無ければ従来の値）
+    forwarderFormal = ff.value;
+    note('乙仲 正式名', ff.col ? 'crcf9_customses.' + ff.col : '');
     forwarder = fn.value || truckFv(bkg, '_cr49f_fowarder_id_value');
     note('乙仲', fn.col ? 'cr49f_bookings._cr49f_fowarder_id_value → crcf9_customses.' + fn.col : (forwarder ? '_cr49f_fowarder_id_value (表示名)' : ''));
   }
@@ -3953,10 +3966,12 @@ async function fetchTruckData(b){
     note('パッカー名', name.col && 'cr49f_packers.' + name.col);
     note('アイテム', it.col && 'crcf9_container_informations._crcf9_item_id_value → cr49f_items.' + it.col);
     const packerName = name.value || truckFv(pcs[c._crcf9_purchase_contract_id_value], '_cr49f_packer_id_value') || '';
+    const formal = truckFormalName(pk); // v1.57: PDF の PACKER 欄用（正式な会社名）
+    note('パッカー正式名', formal.col && 'cr49f_packers.' + formal.col);
     return {
       idx: i,
       key: (pcs[c._crcf9_purchase_contract_id_value] || {})._cr49f_packer_id_value || packerName || code.value || '(パッカー未設定)',
-      code: code.value, name: packerName,
+      code: code.value, name: packerName, formal: formal.value,
       item: it.value || truckFv(c, '_crcf9_item_id_value') || '',
       itemJp: truckPick(items[c._crcf9_item_id_value], ['crcf9_item_japan']).value, // 品名（日本語）：引取番号メール用
       type: String(c.crcf9_type || '').trim(),
@@ -3971,7 +3986,10 @@ async function fetchTruckData(b){
   const eta = compassDate(bkg, 'cr49f_eta', 'ETA', etaWarns);
   etaWarns.forEach(w => warns.push(`COMPASSの日付と表示が異なります（ETA: COMPASS ${w.compass} ／ 表示 ${w.used}）。COMPASS を確認してください`));
   note('ETA', bkg.cr49f_eta ? 'cr49f_bookings.cr49f_eta' : '');
-  return { rows, importer, cnNo: cnNo.value, forwarder, eta, cols, warns };
+  // CY CUT の時間（AM 等）：COMPASS に選択肢の列があれば（表示名）
+  const cutAm = truckFv(bkg, 'cr49f_cut_am') || (typeof bkg.cr49f_cut_am === 'string' ? bkg.cr49f_cut_am : '');
+  note('CY CUT 時間', cutAm ? 'cr49f_bookings.cr49f_cut_am' : '');
+  return { rows, importer, cnNo: cnNo.value, forwarder, forwarderFormal, cutAm, eta, cols, warns };
 }
 
 // ── 判定・文面（元ツール _open_truck / _find_preset_comment と同じ規則） ──
@@ -4185,7 +4203,8 @@ async function openTruckDialog(btnEl){
     if(!master.trucks.length) throw new Error(`${TRUCK_EXCEL_NAME} の ${TRUCK_SHEET_NAME} シートにTRUCK会社が登録されていません`);
     const ctx = { bkgNo: b.bkgNo, invoiceNo: b.invoiceNo, pol: portFromPol(b.polName) || String(b.polName || '').toUpperCase(),
       polName: b.polName, pod: b.podName === '(未取得)' ? '' : b.podName, carrier: b.carrierName, vessel: b.vessel,
-      cyOpen: b.cyOpen, cyCut: b.cyCut, etd: b.etd, eta: data.eta, importer: data.importer, cnNo: data.cnNo, forwarder: data.forwarder };
+      cyOpen: b.cyOpen, cyCut: b.cyCut, etd: b.etd, eta: data.eta, importer: data.importer, cnNo: data.cnNo, forwarder: data.forwarder,
+      forwarderFormal: data.forwarderFormal || '', cutAm: data.cutAm || '' };
     console.info('TRUCK: COMPASSで使った列', data.cols);
     openTruckDialogWith(ctx, data, master);
   } catch(e) {
@@ -4218,6 +4237,9 @@ function openTruckDialogWith(ctx, data, master){
   });
   // TRUCK会社はパッカーから自動で決まる（固定・v1.31〜人は選ばない）。マスター未登録のパッカーは依頼に入れない
   groups.forEach(g => { g.truck = truckForPacker(master.trucks, ctx.pol, g); if(!g.truck) g.checked = false; });
+  // v1.57: 最初は1社だけ（マスター M_TRUCK の会社の順番で、この BKG のパッカーがいる最初の会社）。他社のパッカーは人がチェックすれば2社に
+  const firstTruck = master.trucks.find(t => groups.some(g => g.checked && g.truck === t.name));
+  if(firstTruck) groups.forEach(g => { if(g.checked && g.truck !== firstTruck.name) g.checked = false; });
   const tentoCount = data.rows.filter(r => truckIncoClass(r.inco) === 'tento').length;
   _truckDlg = { ctx, data, master, groups, portCount, tentoCount, otherVals,
     trucks: master.trucks.map(t => ({ ...t, checked: false })),
@@ -4653,6 +4675,35 @@ function truckRichLine(line){
     return escapeXmlText(part);
   }).join('') || '&nbsp;';
 }
+// v1.57: PDF 左側の項目（ドレージ依頼の様式に合わせた順番）。lines = 複数行（PACKER はパッカーごとに1行）。gap = 空き1行
+function truckPdfPackerLines(ctx, rows, master){
+  return [...new Set(rows.map(r => r.key))].map(k => {
+    const pr = rows.filter(r => r.key === k), r0 = pr[0];
+    let nm = String(r0.formal || '').trim();
+    if(!nm){ const g = truckPackerJp(ctx, { code: r0.code, name: '' }, master); nm = g || r0.code || r0.name || ''; } // 正式名 → マスターのあいさつ行の名前 → COMPASSコード
+    return `${nm}　${pr.length}CT`;
+  });
+}
+function truckEtdMd(ds){ const m = String(ds || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${m[1]}/${m[2]}` : (ds || ''); }
+function truckPdfFields(ctx, rows, master){
+  const pod = String(ctx.pod || '').split(/[,(（]/)[0].trim(); // 国名・T/S 表記は付けない
+  const cut = truckWithDow(ctx.cyCut) + (ctx.cutAm ? ' ' + ctx.cutAm : '');
+  return [
+    { name: 'bkg_no', label: 'BOOKING NO.', value: ctx.bkgNo },
+    { name: 'invoice_no', label: 'INVOICE NO.', value: ctx.invoiceNo },
+    { name: 'packer', label: 'PACKER', lines: truckPdfPackerLines(ctx, rows, master || _truckMaster) },
+    { name: 'dep_port', label: 'DEP. PORT', value: ctx.pol || ctx.polName },
+    { name: 'des_port', label: 'DES. PORT', value: pod },
+    { name: 'carrier', label: 'CARRIER', value: ctx.carrier },
+    { name: 'vessel', label: 'VESSEL', value: ctx.vessel },
+    { gap: true },
+    { name: 'cy_open', label: 'CY OPEN', value: truckWithDow(ctx.cyOpen) },
+    { name: 'cy_cut', label: 'CY CUT', value: cut },
+    { name: 'etd', label: 'ETD', value: truckEtdMd(ctx.etd) },
+    { name: 'forwarder', label: '乙仲', value: ctx.forwarderFormal || ctx.forwarder },
+    { name: 'containers', label: 'CONTAINERS', value: String(rows.length) }
+  ];
+}
 function buildTruckPdfHtml(ctx, rows, comment, truckName){
   const MM = 794 / 210, W = 794, H = 1123, M = 15 * MM, PW = W - 2 * M;
   const px = v => (v).toFixed(1) + 'px';
@@ -4676,12 +4727,7 @@ function buildTruckPdfHtml(ctx, rows, comment, truckName){
   html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_TOP)};width:${px(LEFT_W)};height:${px(12 * MM)};line-height:${px(12 * MM)};text-align:center;font-size:21.3px;">BOOKING（ドレージ依頼）</div>
     <div style="position:absolute;left:${px(M)};top:${px(TITLE_Y)};width:${px(LEFT_W)};border-top:0.7px solid #000;"></div>`;
   // ④ ブッキング情報
-  const fields = [
-    ['BOOKING NO.', ctx.bkgNo], ['INVOICE NO.', ctx.invoiceNo], ['IMPORTER', ctx.importer], ['CN NO.', ctx.cnNo],
-    ['DEP. PORT', ctx.polName || ctx.pol], ['DES. PORT', ctx.pod], ['CARRIER', ctx.carrier], ['VESSEL', ctx.vessel],
-    ['CY OPEN', truckWithDow(ctx.cyOpen)], ['CY CUT', truckWithDow(ctx.cyCut)], ['ETD', ctx.etd || ''], ['ETA', ctx.eta || ''],
-    ['乙仲', ctx.forwarder], ['CONTAINERS', truckContainersText(rows)]
-  ];
+  const fields = truckPdfFields(ctx, rows).map(f => f.gap ? ['', ''] : [f.label, f.lines ? f.lines.join('\n') : f.value]);
   const ROW_H = 7.5 * MM, FIELD_X = M + 3 * MM, VALUE_X = M + 37 * MM, VALUE_W = RIGHT_X - 3 * MM - VALUE_X;
   let y = TITLE_Y + 3 * MM;
   fields.forEach(([lb, v]) => {
@@ -4840,18 +4886,23 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
   const title = 'BOOKING（ドレージ依頼）';
   text(title, M + LEFT_W / 2 - font.widthOfTextAtSize(title, 16) / 2, TITLE_Y + 3.5 * mm, 16);
   // ④ ブッキング情報（値は入力欄）
-  const fields = [
-    ['bkg_no', 'BOOKING NO.', ctx.bkgNo], ['invoice_no', 'INVOICE NO.', ctx.invoiceNo], ['importer', 'IMPORTER', ctx.importer], ['cn_no', 'CN NO.', ctx.cnNo],
-    ['dep_port', 'DEP. PORT', ctx.polName || ctx.pol], ['des_port', 'DES. PORT', ctx.pod], ['carrier', 'CARRIER', ctx.carrier], ['vessel', 'VESSEL', ctx.vessel],
-    ['cy_open', 'CY OPEN', truckWithDow(ctx.cyOpen)], ['cy_cut', 'CY CUT', truckWithDow(ctx.cyCut)], ['etd', 'ETD', ctx.etd || ''], ['eta', 'ETA', ctx.eta || ''],
-    ['forwarder', '乙仲', ctx.forwarder], ['containers', 'CONTAINERS', truckContainersText(rows)]
-  ];
+  // v1.57: 項目は truckPdfFields（IMPORTER・CN NO.・ETA は出さない）。PACKER はパッカーごとに1行（入力欄も1行ずつ）、
+  //   3社を超えると3行分の高さに収まるよう行の高さと文字を小さくする。gap は空き1行（線なし）
   const ROW_H = 7.5 * mm, FIELD_X = M + 3 * mm, VALUE_X = M + 37 * mm, VAL_R = RIGHT_X - 3 * mm;
   let y = TITLE_Y - 3 * mm;
-  fields.forEach(([nm, lb, v]) => {
-    y -= ROW_H;
-    text(lb, FIELD_X, y + 1.5 * mm, 9, GRAY);
-    field(nm, v, VALUE_X - 2, y + 0.4 * mm, VAL_R - VALUE_X + 2, ROW_H - 1 * mm, 11);
+  truckPdfFields(ctx, rows).forEach(f => {
+    if(f.gap){ y -= ROW_H; return; }
+    if(f.lines){
+      const n = Math.max(1, f.lines.length), blockH = ROW_H * Math.min(n, 3), lh = blockH / n;
+      const fs = Math.min(11, (lh - 1 * mm) * 0.72);
+      text(f.label, FIELD_X, y - ROW_H + 1.5 * mm, 9, GRAY);
+      (f.lines.length ? f.lines : ['']).forEach((v, i) => field(`${f.name}_${i + 1}`, v, VALUE_X - 2, y - lh * (i + 1) + 0.4 * mm * (lh / ROW_H), VAL_R - VALUE_X + 2, lh - 1 * mm * (lh / ROW_H), fs));
+      y -= blockH;
+    } else {
+      y -= ROW_H;
+      text(f.label, FIELD_X, y + 1.5 * mm, 9, GRAY);
+      field(f.name, f.value, VALUE_X - 2, y + 0.4 * mm, VAL_R - VALUE_X + 2, ROW_H - 1 * mm, 11);
+    }
     line(FIELD_X, y, VAL_R, y, 0.4, LGRAY);
   });
   y -= ROW_H * 0.8;
