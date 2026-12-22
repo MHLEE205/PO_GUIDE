@@ -392,6 +392,8 @@
   .truck-cmt-to{color:var(--tc-text);font-weight:800;}
   /* v1.52: 引取番号メール（LITTLE WING カードの右上ボタン・プレビュー窓） */
   .truck-lw-row{display:flex;justify-content:flex-end;margin-top:6px;}
+  .truck-lwmail-res{font-size:15px;padding:10px 20px;border-radius:8px;margin:4px 8px 0 0;vertical-align:middle;}
+  .truck-lw-status{font-size:12px;font-weight:700;color:var(--method-mail);vertical-align:middle;margin-right:8px;}
   .truck-lwmail{font-size:12.5px;font-weight:800;padding:4px 12px;border-radius:6px;border:1px solid var(--method-mail);background:var(--method-mail);color:#fff;cursor:pointer;font-family:var(--font-main);}
   .truck-lwmail:disabled{opacity:.45;cursor:not-allowed;}
   .lw-overlay{z-index:10001;}
@@ -1075,7 +1077,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.55',
+  version:     '1.56',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -2744,11 +2746,12 @@ async function sendFaxViaHelper(btnEl){
 }
 
 // FAXジョブの進捗をツールから取得して表示（FAX画面が閉じられるまで）
-async function pollFaxJob(jobId, show){
+async function pollFaxJob(jobId, show, onInputDone){
   const started = Date.now();
   while(Date.now() - started < 11*60*1000){
     await new Promise(r => setTimeout(r, 1000));
     const job = await faxHelperFetch(`/job/${jobId}`);
+    if(['filled', 'manual', 'closed', 'timeout', 'error'].includes(job.state) && onInputDone){ onInputDone(); onInputDone = null; } // 自動入力が終わった
     if(job.state === 'filled')  show('✅ ' + job.message, 'var(--accent2)');
     if(job.state === 'printing') show('⏳ ' + job.message);
     if(job.state === 'manual')  show('⚠️ ' + job.message, 'var(--warn)');
@@ -4425,7 +4428,22 @@ function openLwMail(i){
   const st = _truckDlg; if(!st) return;
   const t = st.trucks[i], rows = truckRowsFor(t.name);
   if(!rows.length) return;
-  const m = buildLwMail(st.ctx, rows, t, st.master);
+  showLwMailPreview(buildLwMail(st.ctx, rows, t, st.master), t.name, null);
+}
+// v1.56: PDF作成後の案内の箱から（PDFを作った時の内容を o.lwMail に保管してある。TRUCK の窓は開かない）
+function openLwMailFromResult(i){
+  const o = _truckOutputs[i];
+  if(!o || !o.lwMail) return;
+  showLwMailPreview(o.lwMail, o.truck, () => {
+    o.lwDone = true;
+    const el = document.getElementById('truckLwStatus' + i);
+    if(el) el.textContent = '✅ 下書き作成済み';
+  });
+}
+let _lwOnDone = null; // 下書き作成後に呼ぶ（案内の箱に「下書き作成済み」を出す）
+function showLwMailPreview(m, truckName, onDone){
+  _lwOnDone = onDone;
+  const t = { name: truckName };
   const h = s => escapeXmlText(s == null ? '' : String(s));
   let ov = document.getElementById('lwMailOverlay');
   if(!ov){ ov = document.createElement('div'); ov.id = 'lwMailOverlay'; ov.className = 'ce-overlay lw-overlay'; document.body.appendChild(ov); }
@@ -4463,6 +4481,7 @@ async function createLwDraft(btnEl){
     msg.className = 'ce-msg ok';
     msg.innerHTML = `✅ 下書きを作成しました（送信は Outlook で確認してから）。 <a href="${openUrl}" target="_blank" rel="noopener">📝 もう一度開く</a> ・ <a href="${draftsUrl}" target="_blank" rel="noopener">📁 下書きフォルダ</a>`;
     btnEl.textContent = '✅ 作成済み';
+    if(typeof _lwOnDone === 'function') _lwOnDone();
   } catch(e) {
     if(win) win.close();
     msg.className = 'ce-msg error'; msg.textContent = '下書き作成エラー: ' + e.message;
@@ -4979,7 +4998,8 @@ async function submitTruck(btnEl){
       const rows = truckRowsFor(t.name);
       const comment = st.comments[t.name] || { text: '' }; // 書式つき（lines）があればそのまま渡す
       const bytes = await generateTruckPdf(st.ctx, rows, comment, t.name);
-      outs.push({ truck: t.name, fax: t.fax, numbers: truckFaxNumbers(t.fax), filename: truckFileName(st.ctx, t.name), bytes, count: rows.length });
+      outs.push({ truck: t.name, fax: t.fax, numbers: truckFaxNumbers(t.fax), filename: truckFileName(st.ctx, t.name), bytes, count: rows.length,
+        lwMail: truckIsLwMail(t) ? buildLwMail(st.ctx, rows, t, st.master) : null }); // v1.56: 引取番号メールの内容（この時点の値）
     }
   } catch(e) {
     if(msg){ msg.className = 'ce-msg error'; msg.textContent = 'PDF作成に失敗しました: ' + e.message; }
@@ -5012,6 +5032,7 @@ function renderTruckResult(helperOk){
   if(!el) return;
   const h = s => escapeXmlText(s == null ? '' : String(s));
   const multi = _truckOutputs.length > 1;
+  const lwBtn = (o, i) => o.lwMail ? `<button class="btn truck-lwmail truck-lwmail-res" type="button" onclick="openLwMailFromResult(${i})">📧 引取番号メール</button><span class="truck-lw-status" id="truckLwStatus${i}">${o.lwDone ? '✅ 下書き作成済み' : ''}</span>` : '';
   // v1.40: 会社ごとに短い1箱（宛先・ファイル名・3ステップ・ボタン）。ボタンの動きは従来どおり
   el.innerHTML = `<div class="truck-result">
     ${multi ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
@@ -5026,19 +5047,36 @@ function renderTruckResult(helperOk){
              <li>PDFで確認・修正 → <kbd>Ctrl+S</kbd> で保存</li>
              <li>「確認完了 → FAX画面を開く」</li>
              <li>FAX画面で<strong>【送信開始】</strong></li>
+             ${o.lwMail ? '<li>引取番号メールを作成</li>' : ''}
            </ol>
-           ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}`
+           ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}${lwBtn(o, i)}`
         : `<div class="truck-res-nohelper">${helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください</div>
-           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">🖨️ 印刷してFAX</button>`}
+           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">🖨️ 印刷してFAX</button>${lwBtn(o, i)}`}
       <button class="btn truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>
       <div class="truck-hint" id="truckFaxStatus${i}"></div>
     </div>`).join('')}
     ${helperOk ? '' : `<div class="truck-hint">💡 POFaxHelper を入れるとFAX番号の入力まで自動 — <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ）</div>`}
   </div>`;
 }
+// v1.56: FAX自動入力中は、ヘルパーがWindows全体に送るキー（Alt・Tab・Enter・Ctrl+A・Delete・数字・Ctrl+V）が
+// FAX画面ではなくブラウザに入ってしまうと、BKG欄のEnterで再検索（結果の再描画・スクロール）や、フォーカスのあるボタン
+// （🚚 NAHA TRUCK 等）が押される（TRUCKの窓が開く）ことがある。入力が終わるまでページへのキー入力を止める
+let _truckFaxGuard = 0;
+const TRUCK_FAX_GUARD_MAX_MS = 90000; // 念のため最長90秒で解除
+function truckFaxKeyGuard(ev){
+  if(!_truckFaxGuard) return;
+  if(Date.now() > _truckFaxGuard){ _truckFaxGuard = 0; return; }
+  if(document.getElementById('lwMailOverlay') && !document.getElementById('lwMailOverlay').hidden) return; // メール窓の入力は止めない
+  ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+}
+window.addEventListener('keydown', truckFaxKeyGuard, true);
+window.addEventListener('keypress', truckFaxKeyGuard, true);
 async function truckSendFax(i, btnEl){
   const o = _truckOutputs[i];
   if(!o || !o.docId) return;
+  // クリックしたボタンにフォーカスが残ると、入ってきた Enter/スペースで同じボタンが押されるため外す
+  try { btnEl.blur(); if(document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch(e) {}
+  _truckFaxGuard = Date.now() + TRUCK_FAX_GUARD_MAX_MS;
   const statusEl = document.getElementById('truckFaxStatus' + i);
   const show = (m, color = 'var(--text)') => { if(statusEl) statusEl.innerHTML = `<span style="color:${color}">${escapeXmlText(m)}</span>`; };
   btnEl.disabled = true;
@@ -5048,10 +5086,11 @@ async function truckSendFax(i, btnEl){
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ doc_id: o.docId, fax_numbers: o.numbers, recipient: o.recipient })
     }, 15000);
-    await pollFaxJob(job_id, show);
+    await pollFaxJob(job_id, show, () => { _truckFaxGuard = 0; });
   } catch(e) {
     show('❌ FAX自動入力エラー: ' + e.message + '（「PDFを再ダウンロード」から手動で送信できます）', 'var(--warn)');
   } finally {
+    _truckFaxGuard = 0;
     btnEl.disabled = false;
   }
 }
