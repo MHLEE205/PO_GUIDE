@@ -362,7 +362,7 @@
   .truck-excl{color:var(--text2);font-size:13px;}
   .truck-sec{font-size:13px;font-weight:800;color:var(--text2);margin:16px 0 6px;letter-spacing:1px;}
   .truck-cards{display:flex;flex-direction:column;gap:10px;}
-  .truck-card{border:2px solid var(--zone-truck-border);background:var(--zone-truck-bg);border-radius:10px;padding:10px 14px;}
+  .truck-card{border:2px solid var(--tc-border);background:var(--tc-bg);border-radius:10px;padding:10px 14px;}
   .truck-card.off{opacity:.6;border-style:dashed;}
   .truck-card-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;font-size:16px;font-weight:800;color:var(--text);margin:0 0 6px;}
   .truck-fax{font-family:var(--font-mono);font-size:15px;}
@@ -379,8 +379,20 @@
   .truck-fixed.on{color:var(--text);}
   .truck-warn{font-size:13px;margin:8px 0;}
   .truck-note-warn{font-size:12.5px;color:var(--warn);margin:6px 0;}
+  /* v1.55: TRUCK会社ごとの色（--tc-bg 背景 / --tc-border 枠 / --tc-badge 「n枚目」・文字）。tc-0 = 従来のアンバー */
+  .truck-card,.truck-tab,.truck-out,.truck-cmt-to{--tc-bg:var(--zone-truck-bg);--tc-border:var(--zone-truck-border);--tc-badge:var(--truck-btn-bg, #b45f06);--tc-text:#f0a53a;}
+  [data-theme="light"] .truck-card,[data-theme="light"] .truck-tab,[data-theme="light"] .truck-out,[data-theme="light"] .truck-cmt-to{--tc-text:#9a4f00;}
+  .tc-1{--tc-bg:#082a27;--tc-border:#2dd4bf;--tc-badge:#0f766e;--tc-text:#5eead4;}
+  [data-theme="light"] .tc-1{--tc-bg:#e6fffa;--tc-border:#14b8a6;--tc-badge:#0f766e;--tc-text:#0f766e;}
+  .tc-2{--tc-bg:#2d0f18;--tc-border:#fb7185;--tc-badge:#be123c;--tc-text:#fda4af;}
+  [data-theme="light"] .tc-2{--tc-bg:#fff1f2;--tc-border:#fb7185;--tc-badge:#be123c;--tc-text:#be123c;}
+  .tc-3{--tc-bg:#151a3d;--tc-border:#818cf8;--tc-badge:#4338ca;--tc-text:#a5b4fc;}
+  [data-theme="light"] .tc-3{--tc-bg:#eef2ff;--tc-border:#818cf8;--tc-badge:#4338ca;--tc-text:#4338ca;}
+  .truck-card .truck-order,.truck-out .truck-order{background:var(--tc-badge);}
+  .truck-cmt-to{color:var(--tc-text);font-weight:800;}
   /* v1.52: 引取番号メール（LITTLE WING カードの右上ボタン・プレビュー窓） */
-  .truck-lwmail{margin-left:auto;font-size:12.5px;font-weight:800;padding:4px 12px;border-radius:6px;border:1px solid var(--method-mail);background:var(--method-mail);color:#fff;cursor:pointer;font-family:var(--font-main);}
+  .truck-lw-row{display:flex;justify-content:flex-end;margin-top:6px;}
+  .truck-lwmail{font-size:12.5px;font-weight:800;padding:4px 12px;border-radius:6px;border:1px solid var(--method-mail);background:var(--method-mail);color:#fff;cursor:pointer;font-family:var(--font-main);}
   .truck-lwmail:disabled{opacity:.45;cursor:not-allowed;}
   .lw-overlay{z-index:10001;}
   .lw-box{width:640px;}
@@ -398,7 +410,8 @@
   .truck-hint{font-size:12.5px;color:var(--text2);font-weight:400;}
   .truck-tabs{display:flex;gap:4px;margin-bottom:-1px;}
   .truck-tab{font-size:13.5px;font-weight:700;padding:6px 14px;border:1px solid var(--border);border-bottom:none;border-radius:8px 8px 0 0;background:var(--surface2);color:var(--text2);cursor:pointer;}
-  .truck-tab.on{background:var(--zone-truck-bg);color:var(--text);border-color:var(--zone-truck-border);}
+  .truck-tab{border-top:3px solid var(--tc-border);}
+  .truck-tab.on{background:var(--tc-bg);color:var(--text);border-color:var(--tc-border);}
   .truck-cmt{margin:0 0 8px;}
   .truck-cmt-head{display:flex;align-items:center;gap:6px;margin:6px 0 4px;}
   .truck-cmt-tools{margin-left:auto;display:flex;gap:6px;}
@@ -421,7 +434,7 @@
   .truck-cols{font-size:11px;color:var(--text2);margin-top:12px;word-break:break-all;}
   .truck-cols summary{cursor:pointer;}
   .truck-result{margin-top:8px;}
-  .truck-out{border:2px solid var(--zone-truck-border);background:var(--surface);border-radius:10px;padding:12px 16px;margin-bottom:10px;font-size:14px;color:var(--text);}
+  .truck-out{border:2px solid var(--tc-border);border-left-width:8px;background:var(--surface);border-radius:10px;padding:12px 16px;margin-bottom:10px;font-size:14px;color:var(--text);}
   .truck-res-order{font-size:13px;font-weight:800;color:var(--text);margin:4px 0 8px;}
   .truck-res-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:16px;font-weight:800;}
   .truck-res-file{font-size:12px;color:var(--text2);font-family:var(--font-mono);margin:2px 0 6px;cursor:help;width:max-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
@@ -1062,7 +1075,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.54',
+  version:     '1.55',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4276,21 +4289,21 @@ function renderTruckDialog(){
         <span class="truck-pitems">${sum(g.rows)}</span>
         ${g.blank ? '<span class="truck-inco-blank">渡し条件 未入力 (COMPASS)</span>' : ''}
       </label>`).join('');
-    return `<div class="truck-card ${t.checked ? '' : 'off'}">
+    return `<div class="truck-card ${truckColorClass(t.name)} ${t.checked ? '' : 'off'}">
       <div class="truck-card-head truck-fixed ${t.checked ? 'on' : ''}">
         <span>${h(t.name)}</span><span class="truck-fax">FAX ${h(t.fax || '（未登録）')}</span>
         ${order.length > 1 && no >= 0 ? `<span class="truck-order">${no + 1}枚目</span>` : ''}
         ${t.checked ? '' : '<span class="truck-hint">（チェックなし・送りません）</span>'}
-        ${truckIsLwMail(t) ? `<button type="button" class="truck-lwmail" onclick="openLwMail(${st.trucks.indexOf(t)})" ${truckRowsFor(t.name).length ? '' : 'disabled title="パッカーにチェックを入れてください"'}>📧 引取番号メール</button>` : ''}
       </div>
       ${t.note ? `<div class="truck-hint truck-card-note">${h(t.note)}</div>` : ''}
       ${rows}
+      ${truckIsLwMail(t) ? `<div class="truck-lw-row"><button type="button" class="truck-lwmail" onclick="openLwMail(${st.trucks.indexOf(t)})" ${truckRowsFor(t.name).length ? '' : 'disabled title="パッカーにチェックを入れてください"'}>📧 引取番号メール</button></div>` : ''}
     </div>`;
   }).join('');
   const tab = order.includes(st.cmtTab) ? st.cmtTab : order[0];
   st.cmtTab = tab;
   const commentsHtml = checkedTrucks.length ? `
-    ${checkedTrucks.length > 1 ? `<div class="truck-tabs">${checkedTrucks.map(t => `<button type="button" class="truck-tab ${t.name === tab ? 'on' : ''}" onclick="truckCmtTab(this, ${JSON.stringify(t.name).replace(/"/g, '&quot;')})">${h(t.name)}</button>`).join('')}</div>` : ''}
+    ${checkedTrucks.length > 1 ? `<div class="truck-tabs">${checkedTrucks.map(t => `<button type="button" class="truck-tab ${truckColorClass(t.name)} ${t.name === tab ? 'on' : ''}" onclick="truckCmtTab(this, ${JSON.stringify(t.name).replace(/"/g, '&quot;')})">${h(t.name)}</button>`).join('')}</div>` : ''}
     ${checkedTrucks.map(t => {
       const i = st.trucks.indexOf(t);
       const c = st.comments[t.name] || { text: '' };
@@ -4303,7 +4316,7 @@ function renderTruckDialog(){
         </div>` : '';
       // v1.38: 書式つき編集欄（太字・下線・文字の大きさ）。PDFにも同じ書式で印字する
       return `<div class="truck-cmt" data-truck="${h(t.name)}" ${t.name === tab ? '' : 'hidden'}>
-        <div class="truck-cmt-head"><span class="truck-hint">${h(t.name)} 御中 ・ ${truckRowsFor(t.name).length}本</span>
+        <div class="truck-cmt-head"><span class="truck-hint"><span class="truck-cmt-to ${truckColorClass(t.name)}">${h(t.name)} 御中</span> ・ ${truckRowsFor(t.name).length}本</span>
           <span class="truck-editable">✏️ 修正可能</span>
           <span class="truck-cmt-tools">
             <button type="button" class="truck-bold" title="太字：文字を選択して押す（PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckBold(${i})">B</button>
@@ -4341,6 +4354,13 @@ function renderTruckDialog(){
 }
 // ── v1.52: 引取番号メール（元ツール booking_mailer の do_lw_mail_direct と同じ文面。Outlookの下書きを作るだけ・自動送信しない） ──
 // 対象のTRUCK会社 = マスター E列（備考）が「引取番号メール発送」の会社（会社名では判定しない）
+// v1.55: TRUCK会社ごとの色（マスター M_TRUCK の会社の順番＝行2, 行3, … で割り当て。会社名では決めない）。色の定義は CSS の .tc-0〜.tc-3
+const TRUCK_COLOR_CLASSES = ['tc-0', 'tc-1', 'tc-2', 'tc-3']; // 1番目=アンバー / 2番目=ティール / 3番目=ローズ / 4番目=インディゴ（以降くり返し）
+function truckColorClass(name){
+  const list = (_truckDlg?.master || _truckMaster)?.trucks || [];
+  const i = list.findIndex(t => t.name === name);
+  return TRUCK_COLOR_CLASSES[(i < 0 ? 0 : i) % TRUCK_COLOR_CLASSES.length];
+}
 const truckIsLwMail = t => /引取番号メール/.test(String(t && t.note || ''));
 const LEENAI_MAIL_FOOTER = '✦ Powered by LEENAI Automation System';
 // パッカーの和名：マスター文面のあいさつ行「<ふじ産業様の…>」から（同じPOL・PODの行を優先）。無ければCOMPASSのパッカー名
@@ -4995,7 +5015,7 @@ function renderTruckResult(helperOk){
   // v1.40: 会社ごとに短い1箱（宛先・ファイル名・3ステップ・ボタン）。ボタンの動きは従来どおり
   el.innerHTML = `<div class="truck-result">
     ${multi ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
-    ${_truckOutputs.map((o, i) => `<div class="truck-out">
+    ${_truckOutputs.map((o, i) => `<div class="truck-out ${truckColorClass(o.truck)}">
       <div class="truck-res-head">📄 ${h(o.truck)} 御中 ・ ${o.count}本 ・ FAX ${h(o.numbers.join(' / ') || '（未登録）')}
         ${multi ? `<span class="truck-order">${i + 1}枚目</span>` : ''}</div>
       <div class="truck-res-file" title="${h(o.savedPath || o.filename)}">${h(o.filename)}</div>
