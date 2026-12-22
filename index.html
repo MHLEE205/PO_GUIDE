@@ -1077,7 +1077,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.57',
+  version:     '1.58',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3904,16 +3904,9 @@ const truckPick = (rec, names) => {
   return { col: '', value: '' };
 };
 const truckFv = (rec, col) => (rec && rec[col + '@OData.Community.Display.V1.FormattedValue']) || '';
-// v1.57: 正式な会社名（「株式会社〇〇」等）の列を探す。列名が決まっていないため、レコードの文字列の値から会社の形の名前を選ぶ
-// （列名に name / company / official / formal を含む列を優先）。使った列名は画面の「詳細」とコンソールに出す
-const TRUCK_COMPANY_RE = /株式会社|有限会社|合同会社|合資会社|合名会社|（株）|\(株\)|㈱|（有）|\(有\)|㈲/;
-function truckFormalName(rec){
-  if(!rec) return { col: '', value: '' };
-  const cands = Object.keys(rec).filter(k => !k.startsWith('_') && !k.includes('@') && typeof rec[k] === 'string' && TRUCK_COMPANY_RE.test(rec[k]));
-  const pri = k => /official|formal|company|corp|name/i.test(k) ? 0 : 1;
-  cands.sort((a, b) => pri(a) - pri(b));
-  return cands.length ? { col: cands[0], value: rec[cands[0]].trim() } : { col: '', value: '' };
-}
+// v1.58: 正式な会社名の列（COMPASS のメタデータで確認済み）。値が空の時は従来の予備（パッカー＝マスターのあいさつ行の名前→コード／乙仲＝従来の値）
+const TRUCK_PACKER_FORMAL_COL = 'cr49f_packer_name';          // cr49f_packers「名称」（例 株式会社〇〇）
+const TRUCK_FORWARDER_FORMAL_COL = 'crcf9_forwarder_company'; // crcf9_customses「乙仲名(正式名称)」
 async function fetchTruckData(b){
   const cols = {};      // 実際に値を取れた列名（画面下に表示・確認用）
   const warns = [];
@@ -3951,9 +3944,8 @@ async function fetchTruckData(b){
   if(bkg._cr49f_fowarder_id_value){
     const fw = await getOne('乙仲', `crcf9_customses(${bkg._cr49f_fowarder_id_value})`);
     const fn = truckPick(fw, ['crcf9_forwarder']);
-    const ff = truckFormalName(fw); // v1.57: PDF の 乙仲 は正式な会社名（無ければ従来の値）
-    forwarderFormal = ff.value;
-    note('乙仲 正式名', ff.col ? 'crcf9_customses.' + ff.col : '');
+    forwarderFormal = String((fw && fw[TRUCK_FORWARDER_FORMAL_COL]) || '').trim(); // PDF の 乙仲 は正式な会社名（無ければ従来の値）
+    note('乙仲 正式名', forwarderFormal ? 'crcf9_customses.' + TRUCK_FORWARDER_FORMAL_COL : '');
     forwarder = fn.value || truckFv(bkg, '_cr49f_fowarder_id_value');
     note('乙仲', fn.col ? 'cr49f_bookings._cr49f_fowarder_id_value → crcf9_customses.' + fn.col : (forwarder ? '_cr49f_fowarder_id_value (表示名)' : ''));
   }
@@ -3966,12 +3958,12 @@ async function fetchTruckData(b){
     note('パッカー名', name.col && 'cr49f_packers.' + name.col);
     note('アイテム', it.col && 'crcf9_container_informations._crcf9_item_id_value → cr49f_items.' + it.col);
     const packerName = name.value || truckFv(pcs[c._crcf9_purchase_contract_id_value], '_cr49f_packer_id_value') || '';
-    const formal = truckFormalName(pk); // v1.57: PDF の PACKER 欄用（正式な会社名）
-    note('パッカー正式名', formal.col && 'cr49f_packers.' + formal.col);
+    const formal = String((pk && pk[TRUCK_PACKER_FORMAL_COL]) || '').trim(); // PDF の PACKER 欄用（正式な会社名）
+    note('パッカー正式名', formal && 'cr49f_packers.' + TRUCK_PACKER_FORMAL_COL);
     return {
       idx: i,
       key: (pcs[c._crcf9_purchase_contract_id_value] || {})._cr49f_packer_id_value || packerName || code.value || '(パッカー未設定)',
-      code: code.value, name: packerName, formal: formal.value,
+      code: code.value, name: packerName, formal,
       item: it.value || truckFv(c, '_crcf9_item_id_value') || '',
       itemJp: truckPick(items[c._crcf9_item_id_value], ['crcf9_item_japan']).value, // 品名（日本語）：引取番号メール用
       type: String(c.crcf9_type || '').trim(),
@@ -3986,9 +3978,9 @@ async function fetchTruckData(b){
   const eta = compassDate(bkg, 'cr49f_eta', 'ETA', etaWarns);
   etaWarns.forEach(w => warns.push(`COMPASSの日付と表示が異なります（ETA: COMPASS ${w.compass} ／ 表示 ${w.used}）。COMPASS を確認してください`));
   note('ETA', bkg.cr49f_eta ? 'cr49f_bookings.cr49f_eta' : '');
-  // CY CUT の時間（AM 等）：COMPASS に選択肢の列があれば（表示名）
-  const cutAm = truckFv(bkg, 'cr49f_cut_am') || (typeof bkg.cr49f_cut_am === 'string' ? bkg.cr49f_cut_am : '');
-  note('CY CUT 時間', cutAm ? 'cr49f_bookings.cr49f_cut_am' : '');
+  // CY CUT の時間：cr49f_cut_am（Boolean「CUT AM」）が true の時だけ「AM」（表示名の Yes/No は使わない）
+  const cutAm = bkg.cr49f_cut_am === true ? 'AM' : '';
+  note('CY CUT AM', bkg.cr49f_cut_am != null ? 'cr49f_bookings.cr49f_cut_am' : '');
   return { rows, importer, cnNo: cnNo.value, forwarder, forwarderFormal, cutAm, eta, cols, warns };
 }
 
