@@ -379,6 +379,15 @@
   .truck-fixed.on{color:var(--text);}
   .truck-warn{font-size:13px;margin:8px 0;}
   .truck-note-warn{font-size:12.5px;color:var(--warn);margin:6px 0;}
+  /* v1.51: 文面が無い POL / POD / パッカー の警告（コメント欄のすぐ上） */
+  .truck-miss{background:#fff7ed;border:2px solid #f97316;border-left-width:6px;border-radius:8px;padding:8px 12px;margin:4px 0 8px;color:#7c2d12;}
+  .truck-miss-title{font-size:14px;font-weight:800;color:#c2410c;margin-bottom:4px;}
+  .truck-miss-row{font-size:13.5px;font-weight:700;font-family:var(--font-mono, monospace);padding:1px 0;}
+  .truck-miss-note{font-size:11.5px;margin-top:6px;line-height:1.6;}
+  .truck-miss-note a{color:#c2410c;font-weight:700;margin-left:6px;white-space:nowrap;}
+  [data-theme="dark"] .truck-miss{background:rgba(249,115,22,.14);color:#fed7aa;}
+  [data-theme="dark"] .truck-miss-title{color:#fb923c;}
+  [data-theme="dark"] .truck-miss-note a{color:#fdba74;}
   .truck-multi{margin-top:6px;}
   .truck-hint{font-size:12.5px;color:var(--text2);font-weight:400;}
   .truck-tabs{display:flex;gap:4px;margin-bottom:-1px;}
@@ -1047,7 +1056,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.50',
+  version:     '1.51',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -3831,11 +3840,16 @@ function truckButtonHtml(b){
 }
 
 // ── マスター（NAHA TRUCK EXCEL.xlsx / M_TRUCK） ──
+// v1.51: 窓を開くたびに読み直す（エクセルに追加した文面をすぐ反映）。失敗時（429等）は前回読んだ内容を使う
 async function loadTruckMaster(){
-  if(_truckMaster) return _truckMaster;
-  const item = await getSpItemByPath(TRUCK_EXCEL_NAME);
-  const bytes = await downloadFileBytes(item.parentReference?.driveId || SP_DRIVE_ID, item.id);
-  _truckMaster = await parseTruckMaster(bytes);
+  try {
+    const item = await getSpItemByPath(TRUCK_EXCEL_NAME);
+    const bytes = await downloadFileBytes(item.parentReference?.driveId || SP_DRIVE_ID, item.id);
+    _truckMaster = await parseTruckMaster(bytes);
+  } catch(e) {
+    if(!_truckMaster) throw e;
+    console.warn(`${TRUCK_EXCEL_NAME} を読み直せませんでした。前回読んだ内容を使います:`, e.message);
+  }
   return _truckMaster;
 }
 async function parseTruckMaster(bytes){
@@ -4038,6 +4052,22 @@ function truckItemLines(pkrRows, hdr){
       }
       return `${disp} ${cts2.map(([lb, n]) => `${lb} × ${n}本`).join(' / ')}`;
     });
+}
+// v1.51: 文面（M_TRUCK 7行目〜）が無いパッカー = その POL・POD・パッカーの行が無い、または COMMENT 欄が空。「POL / POD / パッカー」の一覧を返す
+function truckMissingText(ctx, rows, master){
+  const pol = String(ctx.pol || '').toUpperCase(), pod = String(ctx.pod || '').toUpperCase();
+  const okRow = t => { const rPol = t.pol.toUpperCase(), rPod = t.pod.toUpperCase();
+    return t.comment && (!rPol || rPol === pol) && (!rPod || pod.includes(rPod) || rPod.includes(pod)); };
+  const rowsOk = (master?.comments || []).filter(okRow);
+  if(rowsOk.some(t => !truckNorm(t.packer))) return []; // パッカー空欄の行（全パッカー共通）に文面がある
+  const out = [];
+  [...new Set(rows.map(r => r.key))].forEach(k => {
+    const r0 = rows.find(r => r.key === k);
+    const cd = truckNorm(r0.code || r0.name);
+    if(cd && rowsOk.some(t => { const p = truckNorm(t.packer); return p.includes(cd) || cd.includes(p); })) return;
+    out.push(`${pol || '—'} / ${pod || '—'} / ${String(r0.code || r0.name || '—').toUpperCase()}`);
+  });
+  return out;
 }
 // コメント（ドレージ依頼内容）の自動作成。rows = このTRUCK会社に出すコンテナ行
 function buildTruckComment(ctx, rows, master){
@@ -4254,6 +4284,13 @@ function renderTruckDialog(){
     ${checkedTrucks.map(t => {
       const i = st.trucks.indexOf(t);
       const c = st.comments[t.name] || { text: '' };
+      const missing = truckMissingText(st.ctx, truckRowsFor(t.name), st.master);
+      const missHtml = missing.length ? `<div class="truck-miss" role="alert">
+          <div class="truck-miss-title">⚠️ ${h(TRUCK_EXCEL_NAME)} に文面がありません</div>
+          ${missing.map(m => `<div class="truck-miss-row">${h(m)}</div>`).join('')}
+          <div class="truck-miss-note">今回は他の行のあいさつ文を仮に使っています。エクセルの M_TRUCK（7行目以降）に追加してください。
+            <a href="${h(spFileWebUrl(TRUCK_EXCEL_NAME))}" target="_blank" rel="noopener">📄 NAHA TRUCK EXCEL を開く</a></div>
+        </div>` : '';
       // v1.38: 書式つき編集欄（太字・下線・文字の大きさ）。PDFにも同じ書式で印字する
       return `<div class="truck-cmt" data-truck="${h(t.name)}" ${t.name === tab ? '' : 'hidden'}>
         <div class="truck-cmt-head"><span class="truck-hint">${h(t.name)} 御中 ・ ${truckRowsFor(t.name).length}本</span>
@@ -4264,6 +4301,7 @@ function renderTruckDialog(){
             <span class="truck-sizes" role="group" aria-label="文字の大きさ">${TRUCK_CMT_SIZES.map(z => `<button type="button" class="truck-size" title="文字の大きさ：${z.label}（${z.pt}pt・選択した文字・PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckCmtSize(${i}, ${z.pt})">${z.label}</button>`).join('')}</span>
             <button type="button" class="truck-regen" title="自動作成に戻す（手で直した内容・書式は消えます）" onclick="truckRegen(${i})">↺</button>
           </span></div>
+        ${missHtml}
         <div class="truck-rte-wrap"><div class="truck-rte" id="truckCmt${i}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false"
           oninput="truckRteInput(${i})" onpaste="truckRtePaste(event)">${c.html || truckPlainToHtml(c.text)}</div></div>
       </div>`;
