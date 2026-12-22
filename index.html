@@ -1062,7 +1062,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.52',
+  version:     '1.53',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4361,12 +4361,15 @@ function buildLwMail(ctx, rows, truck, master){
   const country = (PORT_COUNTRY[pod] || '') + ' ' + pod;
   const weight = /KOREA|TAIWAN/.test(country) ? '23MT未満' : '25MT未満';
   const itemJp = r => r.itemJp || (r.item ? truckItemJp(r.item) : '');
-  const pkr = [], items = [];
-  rows.forEach(r => { const n = truckPackerJp(ctx, r, master); if(n && !pkr.includes(n)) pkr.push(n); const i = itemJp(r); if(i && !items.includes(i)) items.push(i); });
+  const pkr = [], items = [], first = {}, cnt = {};
+  rows.forEach(r => { const n = truckPackerJp(ctx, r, master); if(n && !pkr.includes(n)) pkr.push(n);
+    const i = itemJp(r); if(!i) return; if(!items.includes(i)) items.push(i);
+    cnt[i] = (cnt[i] || 0) + 1; const v = truckDate(r.van) ? r.van : '9999'; if(!first[i] || v < first[i]) first[i] = v; });
+  // v1.53: 品名は全部（重複なし）を「・」で。順番 = 最早VAN日の早い順 → 同じなら本数の多い順
+  items.sort((a, b) => first[a] < first[b] ? -1 : first[a] > first[b] ? 1 : cnt[b] - cnt[a]);
   const vans = rows.map(r => r.van).filter(v => truckDate(v)).sort();
   const dStr = vans.length ? (d => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`)(truckDate(vans[0])) : '';
-  // 品名は元ツールと同じく1件目の行のもの（複数品名でも1つ）
-  const line2 = `${pkr.join('・')}様　${items[0] || ''}　${rows.length}本` + (dStr ? `(${dStr}出荷)` : '');
+  const line2 = `${pkr.join('・')}様　${items.join('・')}　${rows.length}本` + (dStr ? `(${dStr}出荷)` : '');
   const indo = truckIsIndo(pod);
   let range = '';
   if(indo){
