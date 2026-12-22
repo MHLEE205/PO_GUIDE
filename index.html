@@ -1047,7 +1047,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.49',
+  version:     '1.50',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4074,6 +4074,24 @@ function buildTruckComment(ctx, rows, master){
     if(section.length){ if(!sections.has(k)) sections.set(k, []); sections.get(k).push(...section); }
     if(tail.length && !commonTail.length) commonTail = tail;
   }
+  // 文面の無いパッカーも必ず1区画（あいさつ行＋アイテム行）を出す
+  // あいさつ行：同じパッカーの別POD（同じPOL優先）の文面の1行目を借りる → 無ければ「<{パッカー名}様のドレージ依頼>」
+  const anyText = sections.size > 0 || commonTail.length > 0;
+  if(!sections.has('__general__')){
+    [...new Set(rows.map(r => r.key))].forEach(k => {
+      if(sections.has(k)) return;
+      const pr = rows.filter(r => r.key === k);
+      const cd = truckNorm(pr[0].code || pr[0].name);
+      let borrowed = null;
+      if(cd){
+        const cands = (master?.comments || []).filter(t => { const p = truckNorm(t.packer); return p && t.comment && t.comment.split('\n')[0].trim() && (p.includes(cd) || cd.includes(p)); });
+        borrowed = cands.find(t => !t.pol || t.pol.toUpperCase() === pol) || cands[0] || null;
+      }
+      const bHdr = borrowed ? borrowed.comment.split('\n') : [];
+      const greeting = borrowed ? bHdr[0] : `<${pr[0].name || pr[0].code || ''}様のドレージ依頼>`;
+      sections.set(k, [greeting, ...truckItemLines(pr, bHdr)]);
+    });
+  }
   // パッカーの並び順 = 画面の並び順
   const out = [];
   const rest = new Map(sections);
@@ -4093,13 +4111,10 @@ function buildTruckComment(ctx, rows, master){
     }
     commonTail = tail2;
   }
-  if(out.length || commonTail.length) return out.concat(commonTail.length ? [''].concat(commonTail) : []).join('\n');
-  // 文面がマスターに無い場合の基本形
+  if(anyText) return out.concat(commonTail.length ? [''].concat(commonTail) : []).join('\n');
+  // どのパッカーも文面がマスターに無い場合の基本形（区画は上で作ったもの）
   const basic = ['いつもお世話になっております。', '下記の通りドレージをお願いいたします。', ''];
-  [...new Set(rows.map(r => r.key))].forEach(k => {
-    const pr = rows.filter(r => r.key === k);
-    basic.push(`${pr[0].name || pr[0].code || ''}様`.trim(), ...truckItemLines(pr, []));
-  });
+  basic.push(...out);
   basic.push('', '<作業日>');
   if(dateLine) basic.push(dateLine);
   return basic.join('\n');
