@@ -1062,7 +1062,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.53',
+  version:     '1.54',
   date:        '2026-12-22',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -4361,15 +4361,21 @@ function buildLwMail(ctx, rows, truck, master){
   const country = (PORT_COUNTRY[pod] || '') + ' ' + pod;
   const weight = /KOREA|TAIWAN/.test(country) ? '23MT未満' : '25MT未満';
   const itemJp = r => r.itemJp || (r.item ? truckItemJp(r.item) : '');
-  const pkr = [], items = [], first = {}, cnt = {};
-  rows.forEach(r => { const n = truckPackerJp(ctx, r, master); if(n && !pkr.includes(n)) pkr.push(n);
-    const i = itemJp(r); if(!i) return; if(!items.includes(i)) items.push(i);
-    cnt[i] = (cnt[i] || 0) + 1; const v = truckDate(r.van) ? r.van : '9999'; if(!first[i] || v < first[i]) first[i] = v; });
-  // v1.53: 品名は全部（重複なし）を「・」で。順番 = 最早VAN日の早い順 → 同じなら本数の多い順
-  items.sort((a, b) => first[a] < first[b] ? -1 : first[a] > first[b] ? 1 : cnt[b] - cnt[a]);
-  const vans = rows.map(r => r.van).filter(v => truckDate(v)).sort();
-  const dStr = vans.length ? (d => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`)(truckDate(vans[0])) : '';
-  const line2 = `${pkr.join('・')}様　${items.join('・')}　${rows.length}本` + (dStr ? `(${dStr}出荷)` : '');
+  // v1.54: パッカーごとに1行「{和名}様　{品名} {n}本・{品名} {n}本(M/D出荷)」。パッカー順 = チェック一覧の順（rows の並び）
+  // 品名の順番 = 最早VAN日の早い順 → 同じなら本数の多い順。出荷日 = そのパッカーの最早VAN日（無ければ書かない）
+  const md = v => { const d = truckDate(v); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+  const units = [...new Set(rows.map(r => r.key))].map(k => {
+    const pr = rows.filter(r => r.key === k);
+    const first = {}, cnt = {}, items = [];
+    let noName = 0;
+    pr.forEach(r => { const i = itemJp(r); if(!i){ noName++; return; } if(!items.includes(i)) items.push(i);
+      cnt[i] = (cnt[i] || 0) + 1; const v = truckDate(r.van) ? r.van : '9999'; if(!first[i] || v < first[i]) first[i] = v; });
+    items.sort((a, b) => first[a] < first[b] ? -1 : first[a] > first[b] ? 1 : cnt[b] - cnt[a]);
+    const parts = items.map(i => `${i} ${cnt[i]}本`);
+    if(noName) parts.push(`${noName}本`);
+    const vans = pr.map(r => r.van).filter(v => truckDate(v)).sort();
+    return `${truckPackerJp(ctx, pr[0], master)}様　${parts.join('・')}` + (vans.length ? `(${md(vans[0])}出荷)` : '');
+  });
   const indo = truckIsIndo(pod);
   let range = '';
   if(indo){
@@ -4379,7 +4385,7 @@ function buildLwMail(ctx, rows, truck, master){
   } else if(truckDate(ctx.cyOpen) && truckDate(ctx.cyCut)){
     range = `${truckFmtD(ctx.cyOpen)}〜${truckFmtD(truckPrevBizDay(ctx.cyCut))}まで`;
   }
-  const block = [`BKG＃${ctx.bkgNo || ''}`, line2, weight];
+  const block = [`BKG＃${ctx.bkgNo || ''}`, ...units, weight];
   if(range) block.push(range);
   if(indo) block.push('※インドネシア向けCOTECNA検査あり');
   let all;
@@ -4393,7 +4399,7 @@ function buildLwMail(ctx, rows, truck, master){
       all = L.slice(0, bi).concat(block, L.slice(end));
     } else all = block.concat([''], L);
   } else all = block;
-  return { to: split(truck.mailTo), cc: split(truck.mailCc), subject: `引取番号のご連絡　BKG#${ctx.bkgNo || ''}　${line2}`, body: all.join('\n') + '\n\n' + LEENAI_MAIL_FOOTER };
+  return { to: split(truck.mailTo), cc: split(truck.mailCc), subject: `引取番号のご連絡　BKG#${ctx.bkgNo || ''}　${units.join('、')}`, body: all.join('\n') + '\n\n' + LEENAI_MAIL_FOOTER };
 }
 function openLwMail(i){
   const st = _truckDlg; if(!st) return;
