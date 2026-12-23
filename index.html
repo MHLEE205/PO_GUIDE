@@ -415,6 +415,10 @@
   .truck-tab{border-top:3px solid var(--tc-border);}
   .truck-tab.on{background:var(--tc-bg);color:var(--text);border-color:var(--tc-border);}
   .truck-cmt{margin:0 0 8px;}
+  /* v1.59: パッカーごとのページ（LITTLE WING）・メールの小さいタブ */
+  .truck-ptabs{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0 2px;}
+  .truck-ptab{font-size:12.5px;font-weight:700;padding:4px 12px;border:1px solid var(--border);border-radius:14px;background:var(--surface2);color:var(--text2);cursor:pointer;}
+  .truck-ptab.on{background:var(--truck-btn-bg, #b45f06);border-color:var(--truck-btn-bg, #b45f06);color:#fff;}
   .truck-cmt-head{display:flex;align-items:center;gap:6px;margin:6px 0 4px;}
   .truck-cmt-tools{margin-left:auto;display:flex;gap:6px;}
   .truck-bold,.truck-regen{font-size:14px;font-weight:900;width:32px;height:28px;padding:0;border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:6px;cursor:pointer;}
@@ -1077,8 +1081,8 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.58',
-  date:        '2026-12-22',
+  version:     '1.59',
+  date:        '2026-12-23',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
   redirectUri: 'https://mhlee205.github.io/PO_GUIDE/',
@@ -4103,8 +4107,34 @@ function truckMissingText(ctx, rows, master){
   });
   return out;
 }
+// マスターの文面 → パッカーの部分（hdr）と共通部分（tail）
+function truckSplitText(comment){
+  const hdr = [], tail = [];
+  let inTail = false, hasContent = false;
+  for(const ln of comment.split('\n')){
+    const s = ln.trim();
+    if(s && !s.startsWith('<')) hasContent = true;
+    if(!inTail && s.startsWith('<') && hasContent) inTail = true; // 本文の後の <…> 行から後ろは共通部分
+    (inTail ? tail : hdr).push(ln);
+  }
+  return { hdr, tail };
+}
+// rows のパッカーの文面（同じPOL・POD）のうち、最初に見つかった共通部分
+function truckCommonTail(ctx, rows, master){
+  const pol = String(ctx.pol || '').toUpperCase(), pod = String(ctx.pod || '').toUpperCase();
+  const codes = [...new Set(rows.map(r => truckNorm(r.code || r.name)).filter(Boolean))];
+  for(const t of (master?.comments || [])){
+    const rPol = t.pol.toUpperCase(), rPod = t.pod.toUpperCase(), rPkr = truckNorm(t.packer);
+    if(!t.comment || (rPol && rPol !== pol) || (rPod && !pod.includes(rPod) && !rPod.includes(pod))) continue;
+    if(rPkr && !codes.some(cd => rPkr.includes(cd) || cd.includes(rPkr))) continue;
+    const { tail } = truckSplitText(t.comment);
+    if(tail.length) return tail;
+  }
+  return [];
+}
 // コメント（ドレージ依頼内容）の自動作成。rows = このTRUCK会社に出すコンテナ行
-function buildTruckComment(ctx, rows, master){
+// tailRows: 共通部分（<作業日>・最大重量など）を探す行。パッカー1社分だけ作る時に、その文面に共通部分が無ければ同じTRUCK会社の他のパッカーの文面から取る（v1.59）
+function buildTruckComment(ctx, rows, master, tailRows){
   const pol = String(ctx.pol || '').toUpperCase(), pod = String(ctx.pod || '').toUpperCase();
   const dateLine = truckDateLine(ctx, rows);
   const selCodes = new Map(); // 正規化コード（無ければ名前）→ パッカーのキー
@@ -4121,14 +4151,7 @@ function buildTruckComment(ctx, rows, master){
       if(matchedKey === null) continue;
     }
     if(!polOk || !podOk || !t.comment) continue;
-    const hdr = [], tail = [];
-    let inTail = false, hasContent = false;
-    for(const ln of t.comment.split('\n')){
-      const s = ln.trim();
-      if(s && !s.startsWith('<')) hasContent = true;
-      if(!inTail && s.startsWith('<') && hasContent) inTail = true; // 本文の後の <…> 行から後ろは共通部分
-      (inTail ? tail : hdr).push(ln);
-    }
+    const { hdr, tail } = truckSplitText(t.comment);
     const greeting = hdr[0] || '';
     const pkrRows = matchedKey !== null ? rows.filter(r => r.key === matchedKey) : rows;
     let itemLines = truckItemLines(pkrRows, hdr);
@@ -4138,6 +4161,7 @@ function buildTruckComment(ctx, rows, master){
     if(section.length){ if(!sections.has(k)) sections.set(k, []); sections.get(k).push(...section); }
     if(tail.length && !commonTail.length) commonTail = tail;
   }
+  if(!commonTail.length && tailRows) commonTail = truckCommonTail(ctx, tailRows, master);
   // 文面の無いパッカーも必ず1区画（あいさつ行＋アイテム行）を出す
   // あいさつ行：同じパッカーの別POD（同じPOL優先）の文面の1行目を借りる → 無ければ「<{パッカー名}様のドレージ依頼>」
   const anyText = sections.size > 0 || commonTail.length > 0;
@@ -4261,13 +4285,33 @@ function syncTruckTargets(){
 function truckRowsFor(truckName){
   return _truckDlg.groups.filter(g => g.checked && g.truck === truckName).flatMap(g => g.rows);
 }
+// v1.59: LITTLE WING はパッカーごとに1ページ（1つのPDFに複数ページ）。他社は従来どおり1枚
+const truckPerPacker = name => truckFileAbbr(name) === 'LIT';
+// 行をパッカーごとに分ける（画面の並び順）
+function truckSplitByPacker(rows){
+  return [...new Set(rows.map(r => r.key))].map(k => rows.filter(r => r.key === k));
+}
+// コメントの単位（= PDF の1ページ）。id は編集欄の番号：1枚の会社は「会社番号」、パッカーごとの会社は「会社番号_パッカー番号」
+function truckCmtUnits(t){
+  const st = _truckDlg, i = st.trucks.indexOf(t), rows = truckRowsFor(t.name);
+  if(!truckPerPacker(t.name)) return [{ id: String(i), key: t.name, rows, packerJp: '' }];
+  return truckSplitByPacker(rows).map(pr => ({
+    id: `${i}_${st.groups.findIndex(g => g.key === pr[0].key)}`, key: `${t.name}|${pr[0].key}`, rows: pr, tailRows: rows,
+    packerJp: truckPackerJp(st.ctx, pr[0], st.master) }));
+}
+// 編集欄の番号 → コメントの単位
+function truckCmtUnit(id){
+  const t = _truckDlg.trucks[parseInt(id, 10)];
+  return truckCmtUnits(t).find(u => u.id === String(id));
+}
+const truckUnitComment = u => ({ text: buildTruckComment(_truckDlg.ctx, u.rows, _truckDlg.master, u.tailRows), dirty: false });
 // 未編集のコメントだけ作り直す（手で直したものはそのまま）
 function refreshTruckComments(force){
   const st = _truckDlg;
-  st.trucks.filter(t => t.checked).forEach(t => {
-    const c = st.comments[t.name];
-    if(force || !c || !c.dirty) st.comments[t.name] = { text: buildTruckComment(st.ctx, truckRowsFor(t.name), st.master), dirty: false };
-  });
+  st.trucks.filter(t => t.checked).forEach(t => truckCmtUnits(t).forEach(u => {
+    const c = st.comments[u.key];
+    if(force || !c || !c.dirty) st.comments[u.key] = truckUnitComment(u);
+  }));
 }
 function renderTruckDialog(){
   const st = _truckDlg;
@@ -4322,29 +4366,35 @@ function renderTruckDialog(){
   const commentsHtml = checkedTrucks.length ? `
     ${checkedTrucks.length > 1 ? `<div class="truck-tabs">${checkedTrucks.map(t => `<button type="button" class="truck-tab ${truckColorClass(t.name)} ${t.name === tab ? 'on' : ''}" onclick="truckCmtTab(this, ${JSON.stringify(t.name).replace(/"/g, '&quot;')})">${h(t.name)}</button>`).join('')}</div>` : ''}
     ${checkedTrucks.map(t => {
-      const i = st.trucks.indexOf(t);
-      const c = st.comments[t.name] || { text: '' };
-      const missing = truckMissingText(st.ctx, truckRowsFor(t.name), st.master);
-      const missHtml = missing.length ? `<div class="truck-miss" role="alert">
-          <div class="truck-miss-title">⚠️ ${h(TRUCK_EXCEL_NAME)} に文面がありません</div>
-          ${missing.map(m => `<div class="truck-miss-row">${h(m)}</div>`).join('')}
-          <div class="truck-miss-note">今回は他の行のあいさつ文を仮に使っています。エクセルの M_TRUCK（7行目以降）に追加してください。
-            <a href="${h(spFileWebUrl(TRUCK_EXCEL_NAME))}" target="_blank" rel="noopener">📄 NAHA TRUCK EXCEL を開く</a></div>
-        </div>` : '';
+      const units = truckCmtUnits(t);
+      const pt = units.some(u => u.id === st.pkTab) ? st.pkTab : units[0]?.id;
+      const missOf = u => truckMissingText(st.ctx, u.rows, st.master);
+      // v1.59: パッカーごとにページを分ける会社は、パッカーの小さいタブで1ページずつ編集する
+      const ptabs = units.length > 1 ? `<div class="truck-ptabs">${units.map((u, n) => `<button type="button" class="truck-ptab ${u.id === pt ? 'on' : ''}" onclick="truckPkTab(this, '${u.id}')">${missOf(u).length ? '⚠️ ' : ''}${n + 1}ページ目：${h(u.packerJp)}様</button>`).join('')}</div>` : '';
       // v1.38: 書式つき編集欄（太字・下線・文字の大きさ）。PDFにも同じ書式で印字する
-      return `<div class="truck-cmt" data-truck="${h(t.name)}" ${t.name === tab ? '' : 'hidden'}>
-        <div class="truck-cmt-head"><span class="truck-hint"><span class="truck-cmt-to ${truckColorClass(t.name)}">${h(t.name)} 御中</span> ・ ${truckRowsFor(t.name).length}本</span>
+      return `<div class="truck-cmt" data-truck="${h(t.name)}" ${t.name === tab ? '' : 'hidden'}>${ptabs}${units.map(u => {
+        const i = u.id, c = st.comments[u.key] || { text: '' };
+        const missing = missOf(u);
+        const missHtml = missing.length ? `<div class="truck-miss" role="alert">
+            <div class="truck-miss-title">⚠️ ${h(TRUCK_EXCEL_NAME)} に文面がありません</div>
+            ${missing.map(m => `<div class="truck-miss-row">${h(m)}</div>`).join('')}
+            <div class="truck-miss-note">今回は他の行のあいさつ文を仮に使っています。エクセルの M_TRUCK（7行目以降）に追加してください。
+              <a href="${h(spFileWebUrl(TRUCK_EXCEL_NAME))}" target="_blank" rel="noopener">📄 NAHA TRUCK EXCEL を開く</a></div>
+          </div>` : '';
+        return `<div class="truck-cmt-unit" data-unit="${i}" ${i === pt ? '' : 'hidden'}>
+        <div class="truck-cmt-head"><span class="truck-hint"><span class="truck-cmt-to ${truckColorClass(t.name)}">${h(t.name)} 御中</span>${u.packerJp ? ' ・ ' + h(u.packerJp) + '様' : ''} ・ ${u.rows.length}本</span>
           <span class="truck-editable">✏️ 修正可能</span>
           <span class="truck-cmt-tools">
-            <button type="button" class="truck-bold" title="太字：文字を選択して押す（PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckBold(${i})">B</button>
-            <button type="button" class="truck-bold truck-ul" title="下線：文字を選択して押す（PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckUnderline(${i})">U</button>
-            <span class="truck-sizes" role="group" aria-label="文字の大きさ">${TRUCK_CMT_SIZES.map(z => `<button type="button" class="truck-size" title="文字の大きさ：${z.label}（${z.pt}pt・選択した文字・PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckCmtSize(${i}, ${z.pt})">${z.label}</button>`).join('')}</span>
-            <button type="button" class="truck-regen" title="自動作成に戻す（手で直した内容・書式は消えます）" onclick="truckRegen(${i})">↺</button>
+            <button type="button" class="truck-bold" title="太字：文字を選択して押す（PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckBold('${i}')">B</button>
+            <button type="button" class="truck-bold truck-ul" title="下線：文字を選択して押す（PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckUnderline('${i}')">U</button>
+            <span class="truck-sizes" role="group" aria-label="文字の大きさ">${TRUCK_CMT_SIZES.map(z => `<button type="button" class="truck-size" title="文字の大きさ：${z.label}（${z.pt}pt・選択した文字・PDFにも反映）" onmousedown="event.preventDefault()" onclick="truckCmtSize('${i}', ${z.pt})">${z.label}</button>`).join('')}</span>
+            <button type="button" class="truck-regen" title="自動作成に戻す（手で直した内容・書式は消えます）" onclick="truckRegen('${i}')">↺</button>
           </span></div>
         ${missHtml}
         <div class="truck-rte-wrap"><div class="truck-rte" id="truckCmt${i}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false"
-          oninput="truckRteInput(${i})" onpaste="truckRtePaste(event)">${c.html || truckPlainToHtml(c.text)}</div></div>
-      </div>`;
+          oninput="truckRteInput('${i}')" onpaste="truckRtePaste(event)">${c.html || truckPlainToHtml(c.text)}</div></div>
+        </div>`;
+      }).join('')}</div>`;
     }).join('')}` : '<div class="truck-hint">パッカーにチェックを入れると、TRUCK会社ごとにコメントが自動作成されます。</div>';
   const colsNote = Object.entries(st.data.cols || {}).map(([k, v]) => `${h(k)}: ${h(v)}`).join(' ／ ');
   if(colsNote && st._colsLogged !== colsNote){ console.info('TRUCK: COMPASS列 —', Object.entries(st.data.cols || {}).map(([k, v]) => `${k}: ${v}`).join(' / ')); st._colsLogged = colsNote; }
@@ -4438,69 +4488,104 @@ function buildLwMail(ctx, rows, truck, master){
   } else all = block;
   return { to: split(truck.mailTo), cc: split(truck.mailCc), subject: `引取番号のご連絡　BKG#${ctx.bkgNo || ''}　${units.join('、')}`, body: all.join('\n') + '\n\n' + LEENAI_MAIL_FOOTER };
 }
+// v1.59: パッカーごとに1通（内容はそのパッカーの行だけ）
+function buildLwMails(ctx, rows, truck, master){
+  return truckSplitByPacker(rows).map(pr => ({ ...buildLwMail(ctx, pr, truck, master), packerJp: truckPackerJp(ctx, pr[0], master) }));
+}
 function openLwMail(i){
   const st = _truckDlg; if(!st) return;
   const t = st.trucks[i], rows = truckRowsFor(t.name);
   if(!rows.length) return;
-  showLwMailPreview(buildLwMail(st.ctx, rows, t, st.master), t.name, null);
+  showLwMailPreview(buildLwMails(st.ctx, rows, t, st.master), t.name, null);
 }
-// v1.56: PDF作成後の案内の箱から（PDFを作った時の内容を o.lwMail に保管してある。TRUCK の窓は開かない）
+// v1.56: PDF作成後の案内の箱から（PDFを作った時の内容を o.lwMails に保管してある。TRUCK の窓は開かない）
 function openLwMailFromResult(i){
   const o = _truckOutputs[i];
-  if(!o || !o.lwMail) return;
-  showLwMailPreview(o.lwMail, o.truck, () => {
+  if(!o || !o.lwMails) return;
+  showLwMailPreview(o.lwMails, o.truck, () => {
     o.lwDone = true;
     const el = document.getElementById('truckLwStatus' + i);
-    if(el) el.textContent = '✅ 下書き作成済み';
+    if(el) el.textContent = truckLwDoneText(o);
   });
 }
+const truckLwDoneText = o => o.lwDone ? `✅ 下書き作成済み（${o.lwMails.length}件）` : '';
+let _lwMails = [];     // プレビュー中のメール（パッカーごとに1通。done = 下書き作成済み）
 let _lwOnDone = null; // 下書き作成後に呼ぶ（案内の箱に「下書き作成済み」を出す）
-function showLwMailPreview(m, truckName, onDone){
+const lwOkLabel = () => `📝 Outlook下書きを作成（${_lwMails.filter(m => !m.done).length}件）`;
+function showLwMailPreview(mails, truckName, onDone){
+  if(mails.every(m => m.done)) mails.forEach(m => { m.done = false; }); // 全部作成済みで開き直した時は、もう一度作れるようにする
+  _lwMails = mails;
   _lwOnDone = onDone;
-  const t = { name: truckName };
   const h = s => escapeXmlText(s == null ? '' : String(s));
   let ov = document.getElementById('lwMailOverlay');
   if(!ov){ ov = document.createElement('div'); ov.id = 'lwMailOverlay'; ov.className = 'ce-overlay lw-overlay'; document.body.appendChild(ov); }
   ov.hidden = false;
+  const first = Math.max(0, mails.findIndex(m => !m.done));
   ov.innerHTML = `<div class="ce-box lw-box" role="dialog" aria-label="引取番号メール">
-    <h3>📧 引取番号メール（${h(t.name)}）</h3>
-    <div class="ce-sub">Outlook の下書きを作成します（自動送信はしません）。内容は修正できます。</div>
-    ${m.to.length ? '' : `<div class="truck-note-warn">⚠️ TO が未登録です（${h(TRUCK_EXCEL_NAME)} の F列）</div>`}
-    <label>TO（; 区切り）</label><input id="lwTo" value="${h(m.to.join('; '))}">
-    <label>CC（; 区切り）</label><input id="lwCc" value="${h(m.cc.join('; '))}">
-    <label>件名</label><input id="lwSubj" value="${h(m.subject)}">
-    <label>本文</label><textarea id="lwBody" rows="14">${h(m.body)}</textarea>
+    <h3>📧 引取番号メール（${h(truckName)}）</h3>
+    <div class="ce-sub">Outlook の下書きを${mails.length > 1 ? 'パッカーごとに1通ずつ' : ''}作成します（自動送信はしません）。内容は修正できます。</div>
+    ${mails[0].to.length ? '' : `<div class="truck-note-warn">⚠️ TO が未登録です（${h(TRUCK_EXCEL_NAME)} の F列）</div>`}
+    ${mails.length > 1 ? `<div class="truck-ptabs">${mails.map((m, k) => `<button type="button" class="truck-ptab ${k === first ? 'on' : ''}" onclick="lwMailTab(${k})">${m.done ? '✅ ' : ''}${h(m.packerJp)}様</button>`).join('')}</div>` : ''}
+    ${mails.map((m, k) => { const ro = m.done ? 'disabled' : ''; return `<div class="lw-pane" ${k === first ? '' : 'hidden'}>
+      <label>TO（; 区切り）</label><input id="lwTo${k}" value="${h(m.to.join('; '))}" ${ro}>
+      <label>CC（; 区切り）</label><input id="lwCc${k}" value="${h(m.cc.join('; '))}" ${ro}>
+      <label>件名</label><input id="lwSubj${k}" value="${h(m.subject)}" ${ro}>
+      <label>本文</label><textarea id="lwBody${k}" rows="14" ${ro}>${h(m.body)}</textarea>
+    </div>`; }).join('')}
     <div class="ce-msg" id="lwMsg"></div>
     <div class="ce-actions">
       <button class="ce-cancel" type="button" onclick="closeLwMail()">キャンセル</button>
-      <button class="ce-save" type="button" id="lwOkBtn" onclick="createLwDraft(this)">📝 Outlook下書きを作成</button>
+      <button class="ce-save" type="button" id="lwOkBtn" onclick="createLwDraft(this)">${lwOkLabel()}</button>
     </div>
   </div>`;
 }
+function lwMailTab(k){
+  document.querySelectorAll('#lwMailOverlay .truck-ptab').forEach((b, n) => b.classList.toggle('on', n === k));
+  document.querySelectorAll('#lwMailOverlay .lw-pane').forEach((d, n) => { d.hidden = n !== k; });
+}
 function closeLwMail(){ const ov = document.getElementById('lwMailOverlay'); if(ov){ ov.hidden = true; ov.innerHTML = ''; } }
 async function createLwDraft(btnEl){
-  const v = id => document.getElementById(id).value;
-  const to = v('lwTo').split(/[;,]/).map(x => x.trim()).filter(Boolean);
-  const cc = v('lwCc').split(/[;,]/).map(x => x.trim()).filter(Boolean);
-  const msg = document.getElementById('lwMsg');
-  if(!to.length){ msg.className = 'ce-msg error'; msg.textContent = 'TO を入力してください'; return; }
+  const mails = _lwMails, onDone = _lwOnDone;
+  const msg = document.getElementById('lwMsg'), tabs = document.querySelectorAll('#lwMailOverlay .truck-ptab');
+  const list = v => v.split(/[;,]/).map(x => x.trim()).filter(Boolean);
+  // 途中で窓を閉じても最後まで作れるよう、入力内容は先に全部読む
+  const jobs = mails.map((m, k) => {
+    const el = n => document.getElementById(n + k);
+    return { m, k, els: ['lwTo', 'lwCc', 'lwSubj', 'lwBody'].map(el), to: list(el('lwTo').value), cc: list(el('lwCc').value), subj: el('lwSubj').value, body: el('lwBody').value };
+  }).filter(j => !j.m.done);
+  const noTo = jobs.find(j => !j.to.length);
+  if(noTo){ lwMailTab(noTo.k); msg.className = 'ce-msg error'; msg.textContent = 'TO を入力してください'; return; }
   btnEl.disabled = true; btnEl.textContent = '⏳ 下書き作成中...';
-  const win = window.open('', '_blank'); // ポップアップブロック回避（クリック直後に開く）
-  try {
-    const draft = await createMailDraft(to.join(';'), cc.join(','), v('lwSubj'), v('lwBody'), null, null);
-    const itemId = extractOwaItemId(draft.webLink);
-    const draftsUrl = 'https://outlook.office.com/mail/drafts';
-    const openUrl = itemId ? `https://outlook.office365.com/mail/deeplink/compose/${encodeURIComponent(itemId)}?ItemID=${encodeURIComponent(itemId)}&exvsurl=1` : (draft.webLink || draftsUrl);
-    if(win) win.location.href = openUrl;
-    msg.className = 'ce-msg ok';
-    msg.innerHTML = `✅ 下書きを作成しました（送信は Outlook で確認してから）。 <a href="${openUrl}" target="_blank" rel="noopener">📝 もう一度開く</a> ・ <a href="${draftsUrl}" target="_blank" rel="noopener">📁 下書きフォルダ</a>`;
-    btnEl.textContent = '✅ 作成済み';
-    if(typeof _lwOnDone === 'function') _lwOnDone();
-  } catch(e) {
-    if(win) win.close();
-    msg.className = 'ce-msg error'; msg.textContent = '下書き作成エラー: ' + e.message;
-    btnEl.disabled = false; btnEl.textContent = '📝 Outlook下書きを作成';
+  const win = window.open('', '_blank'); // ポップアップブロック回避（クリック直後に開く。開けるのは1つだけ）
+  const draftsUrl = 'https://outlook.office.com/mail/drafts';
+  const links = [];
+  let err = null;
+  for(const j of jobs){
+    try {
+      const draft = await createMailDraft(j.to.join(';'), j.cc.join(','), j.subj, j.body, null, null);
+      const itemId = extractOwaItemId(draft.webLink);
+      const url = itemId ? `https://outlook.office365.com/mail/deeplink/compose/${encodeURIComponent(itemId)}?ItemID=${encodeURIComponent(itemId)}&exvsurl=1` : (draft.webLink || draftsUrl);
+      links.push({ url, name: j.m.packerJp });
+      j.m.done = true;
+      j.els.forEach(e => { e.disabled = true; });
+      if(tabs[j.k]) tabs[j.k].textContent = `✅ ${j.m.packerJp}様`;
+    } catch(e) { err = { j, e }; break; }
   }
+  // 1件ならその下書き、複数なら下書きフォルダを開く（1件ずつのリンクは下に出す）
+  if(win){ if(links.length) win.location.href = links.length === 1 ? links[0].url : draftsUrl; else win.close(); }
+  const linkHtml = links.map(l => `<a href="${escapeXmlText(l.url)}" target="_blank" rel="noopener">📝 ${links.length > 1 || mails.length > 1 ? escapeXmlText(l.name) + '様' : 'もう一度開く'}</a>`)
+    .concat(`<a href="${draftsUrl}" target="_blank" rel="noopener">📁 下書きフォルダ</a>`).join(' ・ ');
+  if(err){
+    msg.className = 'ce-msg error';
+    msg.innerHTML = `下書き作成エラー${mails.length > 1 ? '（' + escapeXmlText(err.j.m.packerJp) + '様）' : ''}: ${escapeXmlText(err.e.message)}` + (links.length ? `<br>✅ 作成済み ${links.length}件： ${linkHtml}<br>もう一度押すと、残りだけ作成します。` : '');
+    if(document.getElementById('lwOkBtn') === btnEl) lwMailTab(err.j.k);
+    btnEl.disabled = false; btnEl.textContent = lwOkLabel();
+    return;
+  }
+  msg.className = 'ce-msg ok';
+  msg.innerHTML = `✅ 下書きを${links.length}件作成しました（送信は Outlook で確認してから）。 ${linkHtml}`;
+  btnEl.textContent = '✅ 作成済み';
+  if(typeof onDone === 'function') onDone();
 }
 // コメントのタブ切替（再描画しない：入力中の内容はそのまま）
 function truckCmtTab(btn, name){
@@ -4510,9 +4595,17 @@ function truckCmtTab(btn, name){
   box.querySelectorAll('.truck-tab').forEach(b => b.classList.toggle('on', b === btn));
   box.querySelectorAll('.truck-cmt').forEach(d => { d.hidden = d.dataset.truck !== name; });
 }
+// パッカー（ページ）のタブ切替（再描画しない：入力中の内容はそのまま）
+function truckPkTab(btn, id){
+  if(!_truckDlg) return;
+  _truckDlg.pkTab = id;
+  const box = btn.closest('.truck-cmt');
+  box.querySelectorAll('.truck-ptab').forEach(b => b.classList.toggle('on', b === btn));
+  box.querySelectorAll('.truck-cmt-unit').forEach(d => { d.hidden = d.dataset.unit !== id; });
+}
 function truckTogglePacker(i, on){ _truckDlg.groups[i].checked = on; renderTruckDialog(); }
 function truckToggleTruck(i, on){ _truckDlg.trucks[i].checked = on; renderTruckDialog(); }
-function truckCmtInput(i, v){ _truckDlg.comments[_truckDlg.trucks[i].name] = { text: v, dirty: true }; }
+function truckCmtInput(i, v){ _truckDlg.comments[truckCmtUnit(i).key] = { text: v, dirty: true }; }
 // ── v1.38 書式つきコメント（太字・下線・文字の大きさ） ──
 const TRUCK_CMT_BASE_PT = 11.5;              // 自動作成の文面（書式なし）の大きさ
 const TRUCK_CMT_PX_PER_PT = 1.3;             // 画面の文字の大きさ（px）= pt × 1.3
@@ -4575,7 +4668,7 @@ function truckRteInput(i){
   const el = document.getElementById('truckCmt' + i);
   if(!el || !_truckDlg) return;
   const lines = truckRteLines(el);
-  _truckDlg.comments[_truckDlg.trucks[i].name] = { text: truckLinesToText(lines), html: el.innerHTML, lines, dirty: true };
+  _truckDlg.comments[truckCmtUnit(i).key] = { text: truckLinesToText(lines), html: el.innerHTML, lines, dirty: true };
 }
 // 貼り付けは文字だけ（外の書式は持ち込まない）
 function truckRtePaste(ev){
@@ -4612,8 +4705,8 @@ function truckCmtSize(i, pt){
   truckRteInput(i);
 }
 function truckRegen(i){
-  const t = _truckDlg.trucks[i];
-  _truckDlg.comments[t.name] = { text: buildTruckComment(_truckDlg.ctx, truckRowsFor(t.name), _truckDlg.master), dirty: false };
+  const u = truckCmtUnit(i);
+  _truckDlg.comments[u.key] = truckUnitComment(u);
   renderTruckDialog();
 }
 // 選択した文字を太字に（もう一度押すと戻す）。PDFでも太字で印字（v1.38〜書式つき編集欄）
@@ -4696,32 +4789,27 @@ function truckPdfFields(ctx, rows, master){
     { name: 'containers', label: 'CONTAINERS', value: String(rows.length) }
   ];
 }
-function buildTruckPdfHtml(ctx, rows, comment, truckName){
+function buildTruckPdfHtml(ctx, rows, comment, truckName, packerJp){
   const MM = 794 / 210, W = 794, H = 1123, M = 15 * MM, PW = W - 2 * M;
   const px = v => (v).toFixed(1) + 'px';
   const e = s => escapeXmlText(s == null ? '' : String(s));
   const F = `'Meiryo UI','Meiryo','Yu Gothic',sans-serif`;
   const LEFT_W = PW * 0.55, RIGHT_X = M + LEFT_W, RIGHT_W = PW * 0.45;
-  const MAIN_TOP = M + 22 * MM, MAIN_BOTTOM = H * 0.62;
+  const PT = 794 / 595.28, layout = truckPdfLayout(!!packerJp), MAIN_TOP = TRUCK_PDF_BOX_TOP * PT, MAIN_BOTTOM = layout.boxBottom * PT;
   let html = `<div style="position:relative;width:${W}px;height:${H}px;background:#fff;color:#000;font-family:${F};overflow:hidden;">`;
-  // ① 上部チェックボックス・宛先
-  ['通関依頼', '検査依頼', 'BOOKING案内', 'Partialお知らせ'].forEach((lb, i) => {
-    const x = M + (i % 2) * (PW * 0.28), y = M + 5 * MM + Math.floor(i / 2) * 7 * MM;
-    html += `<div style="position:absolute;left:${px(x)};top:${px(y)};width:${px(4 * MM)};height:${px(4 * MM)};border:1px solid #000;box-sizing:border-box;"></div>
-      <div style="position:absolute;left:${px(x + 5.5 * MM)};top:${px(y)};height:${px(4 * MM)};line-height:${px(4 * MM)};font-size:12px;white-space:nowrap;">${lb}</div>`;
-  });
+  // ① 見出し・宛先
+  html += packerJp
+    ? `<div style="position:absolute;left:${px(M + 7 * MM)};top:${px(M - 12)};font-size:17.3px;line-height:22px;white-space:nowrap;">BOOKING（ドレージ依頼）</div>
+      <div style="position:absolute;left:${px(M + 7 * MM)};top:${px(M + 18)};font-size:33px;line-height:44px;font-weight:700;white-space:nowrap;">${e(packerJp)}様</div>`
+    : `<div style="position:absolute;left:${px(M + 17 * MM)};top:${px(M + 14)};font-size:21.3px;line-height:28px;white-space:nowrap;">BOOKING（ドレージ依頼）</div>`;
   if(truckName) html += `<div style="position:absolute;right:${px(M)};top:${px(M + 4.5 * MM)};font-size:17.3px;white-space:nowrap;">${e(truckName)} 御中</div>`;
   // ② 外枠・左右の仕切り
   html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_TOP)};width:${px(PW)};height:${px(MAIN_BOTTOM - MAIN_TOP)};border:1.6px solid #000;box-sizing:border-box;"></div>
     <div style="position:absolute;left:${px(RIGHT_X)};top:${px(MAIN_TOP)};width:0;height:${px(MAIN_BOTTOM - MAIN_TOP)};border-left:1px solid #000;"></div>`;
-  // ③ タイトル
-  const TITLE_Y = MAIN_TOP + 12 * MM;
-  html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_TOP)};width:${px(LEFT_W)};height:${px(12 * MM)};line-height:${px(12 * MM)};text-align:center;font-size:21.3px;">BOOKING（ドレージ依頼）</div>
-    <div style="position:absolute;left:${px(M)};top:${px(TITLE_Y)};width:${px(LEFT_W)};border-top:0.7px solid #000;"></div>`;
   // ④ ブッキング情報
   const fields = truckPdfFields(ctx, rows).map(f => f.gap ? ['', ''] : [f.label, f.lines ? f.lines.join('\n') : f.value]);
   const ROW_H = 7.5 * MM, FIELD_X = M + 3 * MM, VALUE_X = M + 37 * MM, VALUE_W = RIGHT_X - 3 * MM - VALUE_X;
-  let y = TITLE_Y + 3 * MM;
+  let y = layout.fieldsTop * PT;
   fields.forEach(([lb, v]) => {
     const lines = String(v || '').split('\n');
     const rh = ROW_H * Math.max(1, lines.length);
@@ -4735,23 +4823,11 @@ function buildTruckPdfHtml(ctx, rows, comment, truckName){
   html += `<div style="position:absolute;left:${px(FIELD_X)};top:${px(y - ROW_H)};height:${px(ROW_H)};line-height:${px(ROW_H)};font-size:12px;white-space:nowrap;"><span style="color:#888;">その他連絡事項</span><span style="position:absolute;left:${px(36 * MM)};">→</span></div>`;
   // ⑤ 右：コメント / ドレージ指示
   const MEMO_X = RIGHT_X + 2 * MM, MEMO_TOP = MAIN_TOP + 3 * MM, MEMO_W = RIGHT_W - 4 * MM, MEMO_H = MAIN_BOTTOM - 3 * MM - MEMO_TOP;
-  html += `<div style="position:absolute;left:${px(MEMO_X + 1 * MM)};top:${px(MEMO_TOP)};font-size:12px;color:#888;white-space:nowrap;">コメント / ドレージ指示</div>
-    <div class="truck-pdf-memo" style="position:absolute;left:${px(MEMO_X + 2 * MM)};top:${px(MEMO_TOP + 6 * MM)};width:${px(MEMO_W - 3 * MM)};height:${px(MEMO_H - 7 * MM)};overflow:hidden;font-size:15.3px;line-height:${px(7.5 * MM)};white-space:pre-wrap;word-break:break-all;">${
+  html += `<div class="truck-pdf-memo" style="position:absolute;left:${px(MEMO_X + 2 * MM)};top:${px(MEMO_TOP + 6 * MM)};width:${px(MEMO_W - 3 * MM)};height:${px(MEMO_H - 7 * MM)};overflow:hidden;font-size:15.3px;line-height:${px(7.5 * MM)};white-space:pre-wrap;word-break:break-all;">${
       String(comment || '').split('\n').map(l => `<div>${truckRichLine(l)}</div>`).join('')}</div>`;
-  // ⑥ 下：作業チェックリスト
-  const CL_TOP = MAIN_BOTTOM + 3 * MM, CL_BOT = H - M, CL_H = CL_BOT - CL_TOP, C1 = 40 * MM, C2 = 55 * MM;
-  const list = ['引継ぎ担当者名', '搬入', '通関', 'D/Rチェック', 'FREIGHT MEMO', 'B/L 発行', 'DOCUMENTS作成', '銀行買い取り', 'L/S 申請', '輸入者へ連絡'];
-  const RH = CL_H / (list.length + 0.5);
-  html += `<div style="position:absolute;left:${px(M)};top:${px(CL_TOP)};width:${px(PW)};height:${px(CL_H)};border:1.3px solid #000;box-sizing:border-box;"></div>`;
-  list.forEach((it, i) => {
-    const top = CL_TOP + RH * i;
-    html += `<div style="position:absolute;left:${px(M)};top:${px(top + RH)};width:${px(PW)};border-top:0.7px solid #ccc;"></div>
-      <div style="position:absolute;left:${px(M + C1)};top:${px(top)};height:${px(RH)};border-left:0.7px solid #000;"></div>
-      <div style="position:absolute;left:${px(M + C1 + C2)};top:${px(top)};height:${px(RH)};border-left:0.7px solid #000;"></div>
-      <div style="position:absolute;left:${px(M)};top:${px(top)};width:${px(C1)};height:${px(RH)};line-height:${px(RH)};text-align:center;font-size:13.3px;white-space:nowrap;">${e(it)}</div>
-      <div style="position:absolute;left:${px(M + C1 + C2 + 5 * MM)};top:${px(top)};height:${px(RH)};line-height:${px(RH)};font-size:13.3px;">→</div>`;
-    if(it === 'B/L 発行') html += `<div style="position:absolute;left:${px(M + C1 + C2 + 15 * MM)};top:${px(top + 2)};font-size:10.7px;color:#888;line-height:1.35;">問題点<br>フィードバック</div>`;
-  });
+  // ⑥ 下：連絡事項の箱
+  html += `<div style="position:absolute;left:${px(M)};top:${px(MAIN_BOTTOM)};width:${px(PW)};height:${px(H - M - MAIN_BOTTOM)};border:1.3px solid #000;box-sizing:border-box;"></div>
+    <div style="position:absolute;left:${px(M + 3 * MM)};top:${px(MAIN_BOTTOM + 2 * MM)};font-size:16px;">${TRUCK_NOTE_LABEL}</div>`;
   html += `<div style="position:absolute;left:0;width:${W}px;top:${px(H - M + 3 * MM)};text-align:center;font-size:10px;color:#888;">✦ Powered by LEENAI Automation System</div>`;
   return html + '</div>';
 }
@@ -4810,29 +4886,39 @@ async function loadTruckBoldFont(){
   }
   return _truckBoldBytes;
 }
+// pages: PDF の1ページごとの { rows, comment, packerJp }（v1.59〜。packerJp があるページは「{パッカー}様」の見出し）
 // comment: 文字列（**太字** 可）または { text, lines }（v1.38 書式つき）
-async function generateTruckPdf(ctx, rows, comment, truckName){
-  const lines = (comment && typeof comment === 'object')
-    ? (comment.lines || truckTextToLines(comment.text || ''))
-    : truckTextToLines(comment || '');
+async function generateTruckPdf(ctx, pages, truckName){
+  const pgs = pages.map(p => ({ rows: p.rows, packerJp: p.packerJp || '', lines: (p.comment && typeof p.comment === 'object')
+    ? (p.comment.lines || truckTextToLines(p.comment.text || ''))
+    : truckTextToLines(p.comment || '') }));
   let jp;
   try { jp = await loadTruckFont(); }
   catch(e) {
     console.warn('TRUCK: 日本語フォントを読めないため、入力欄なしのPDF（画像）で作成します', e);
-    return renderHtmlToPdf(buildTruckPdfHtml(ctx, rows, truckLinesToMarked(lines), truckName), 794, fitTruckPdfMemo);
+    const out = await PDFLib.PDFDocument.create();
+    for(const p of pgs){
+      const src = await PDFLib.PDFDocument.load(await renderHtmlToPdf(buildTruckPdfHtml(ctx, p.rows, truckLinesToMarked(p.lines), truckName, p.packerJp), 794, fitTruckPdfMemo));
+      (await out.copyPages(src, src.getPageIndices())).forEach(pg => out.addPage(pg));
+    }
+    return out.save();
   }
-  if(TRUCK_USE_BOLD_FONT && lines.some(l => l.some(r => r.b))) jp.boldBytes = await loadTruckBoldFont();
-  return buildTruckFormPdf(ctx, rows, lines, truckName, jp);
+  if(TRUCK_USE_BOLD_FONT && pgs.some(p => p.lines.some(l => l.some(r => r.b)))) jp.boldBytes = await loadTruckBoldFont();
+  return buildTruckFormPdf(ctx, pgs, truckName, jp);
 }
+// v1.59: 配置（pt・A4の上からの位置）。パッカーごとのページと1枚の会社で、項目の始まりと下の箱の位置が違う（様式どおり）
+const TRUCK_PDF_BOX_TOP = 105;
+const truckPdfLayout = perPage => perPage ? { fieldsTop: 128, boxBottom: 466 } : { fieldsTop: 147.6, boxBottom: 522 };
+const TRUCK_NOTE_LABEL = '[連絡事項]';
 // 元ツール（reportlab・A4）と同じ座標で描く。原点は左下（pt）
-async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
+async function buildTruckFormPdf(ctx, pages, truckName, jp){
   const { PDFDocument, rgb, TextAlignment } = PDFLib;
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(jp.fontkit);
   // OpenTypeの置き換え（数字の文脈異体字など）を切る：置き換え後の字形は幅表に無く、全角幅で印字されるため
   const TRUCK_NO_FEATURES = { liga: false, clig: false, calt: false, rlig: false, rclt: false, kern: false, locl: false, ccmp: false, dlig: false, palt: false, vert: false };
   const font = await pdf.embedFont(jp.bytes, { subset: false, features: TRUCK_NO_FEATURES });
-  const page = pdf.addPage([595.28, 841.89]);
+  let page = null, suffix = ''; // 今描いているページと、入力欄の名前の末尾（2ページ目から _p2 …。同じ名前だと値が連動するため）
   const form = pdf.getForm();
   const mm = 72 / 25.4, W = 595.28, H = 841.89, M = 15 * mm, PW = W - 2 * M;
   const BLACK = rgb(0, 0, 0), GRAY = rgb(0.533, 0.533, 0.533), LGRAY = rgb(0.8, 0.8, 0.8);
@@ -4841,7 +4927,7 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
   const rect = (x, y, w, h, bw) => page.drawRectangle({ x, y, width: w, height: h, borderColor: BLACK, borderWidth: bw });
   // 1行の入力欄：入りきらない時は文字を小さくする
   const field = (name, value, x, y, w, h, size = 11, opts = {}) => {
-    const tf = form.createTextField(name);
+    const tf = form.createTextField(name + suffix);
     const v = String(value == null ? '' : value);
     let fs = size;
     if(!opts.multiline){ while(fs > 6 && font.widthOfTextAtSize(v, fs) > w - 4) fs -= 0.5; }
@@ -4854,34 +4940,33 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
     tf.setFontSize(opts.fontSize || fs); // DA は addToPage で作られるため、その後に設定する
     return tf;
   };
-  // ① 上部：チェックボックス（入力可）・宛先
-  const TOP_Y = H - M;
-  [['chk_tsukan', '通関依頼'], ['chk_kensa', '検査依頼'], ['chk_booking', 'BOOKING案内'], ['chk_partial', 'Partialお知らせ']].forEach(([nm, lb], i) => {
-    const cx = M + (i % 2) * (PW * 0.28), ry = TOP_Y - 6 * mm - Math.floor(i / 2) * 7 * mm;
-    const cb = form.createCheckBox(nm);
-    rect(cx, ry - 3 * mm, 4 * mm, 4 * mm, 0.8); // 枠はページに描く（入力欄には枠・背景を付けない）
-    cb.addToPage(page, { x: cx, y: ry - 3 * mm, width: 4 * mm, height: 4 * mm, textColor: BLACK, backgroundColor: undefined, borderColor: undefined, borderWidth: 0 });
-    text(lb, cx + 5.5 * mm, ry - 2 * mm, 9);
-  });
-  if(truckName){
-    const t = `${truckName} 御中`;
-    text(t, M + PW - font.widthOfTextAtSize(t, 13), TOP_Y - 10 * mm, 13);
-  }
-  // ② 外枠
-  const MAIN_TOP = TOP_Y - 22 * mm, MAIN_BOTTOM = H * 0.38;
+  // 太字は全体を埋め込む（pdf-lib の subset はこのフォントで一部の字が消えるため。太字がある時だけ・PDFが約3.4MB増える）
+  const bold = jp.boldBytes ? await pdf.embedFont(jp.boldBytes, { subset: false, features: TRUCK_NO_FEATURES }) : null;
+  pages.forEach(({ rows, lines: cLines, packerJp }, pi) => {
+  page = pdf.addPage([W, H]);
+  suffix = pi ? `_p${pi + 1}` : '';
+  const layout = truckPdfLayout(!!packerJp);
+  // ① 見出し・宛先
+  const title = 'BOOKING（ドレージ依頼）', to = truckName ? `${truckName} 御中` : '';
+  const toX = M + PW - font.widthOfTextAtSize(to, 13);
+  text(to, toX, H - 70.9, 13);
+  if(packerJp){
+    text(title, M + 7 * mm, H - 46, 13);
+    const big = `${packerJp}様`;
+    let bs = 25;
+    while(bs > 10 && font.widthOfTextAtSize(big, bs) > toX - (M + 7 * mm) - 12) bs -= 0.5;
+    [0, 0.45, 0.9].forEach(dx => text(big, M + 7 * mm + dx, H - 82, bs)); // 太字 = 重ね書き
+  } else text(title, M + 17 * mm, H - 68.5, 16);
+  // ② 外枠・左右の仕切り
+  const MAIN_TOP = H - TRUCK_PDF_BOX_TOP, MAIN_BOTTOM = H - layout.boxBottom;
   const LEFT_W = PW * 0.55, RIGHT_W = PW * 0.45, RIGHT_X = M + LEFT_W;
   rect(M, MAIN_BOTTOM, PW, MAIN_TOP - MAIN_BOTTOM, 1.2);
   line(RIGHT_X, MAIN_BOTTOM, RIGHT_X, MAIN_TOP, 0.8);
-  // ③ タイトル
-  const TITLE_Y = MAIN_TOP - 12 * mm;
-  line(M, TITLE_Y, RIGHT_X, TITLE_Y, 0.5);
-  const title = 'BOOKING（ドレージ依頼）';
-  text(title, M + LEFT_W / 2 - font.widthOfTextAtSize(title, 16) / 2, TITLE_Y + 3.5 * mm, 16);
   // ④ ブッキング情報（値は入力欄）
   // v1.57: 項目は truckPdfFields（IMPORTER・CN NO.・ETA は出さない）。PACKER はパッカーごとに1行（入力欄も1行ずつ）、
   //   3社を超えると3行分の高さに収まるよう行の高さと文字を小さくする。gap は空き1行（線なし）
   const ROW_H = 7.5 * mm, FIELD_X = M + 3 * mm, VALUE_X = M + 37 * mm, VAL_R = RIGHT_X - 3 * mm;
-  let y = TITLE_Y - 3 * mm;
+  let y = H - layout.fieldsTop;
   truckPdfFields(ctx, rows).forEach(f => {
     if(f.gap){ y -= ROW_H; return; }
     if(f.lines){
@@ -4904,11 +4989,7 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
   // ⑤ 右：コメント / ドレージ指示（v1.38〜入力欄ではなく、画面の書式（太字・下線・大きさ）のまま描いた固定の文字。
   //    幅で折り返し、入りきらない時は全体を同じ比率で小さくする）
   const MEMO_X = RIGHT_X + 2 * mm, MEMO_TOP = MAIN_TOP - 3 * mm, MEMO_BOT = MAIN_BOTTOM + 3 * mm, MEMO_W = RIGHT_W - 4 * mm;
-  text('コメント / ドレージ指示', MEMO_X + 1 * mm, MEMO_TOP - 4.5 * mm, 9, GRAY);
   const cW = MEMO_W - 2 * mm, cH = MEMO_TOP - 7 * mm - MEMO_BOT;
-  // 太字は全体を埋め込む（pdf-lib の subset はこのフォントで一部の字が消えるため。太字がある時だけ・PDFが約3.4MB増える）
-  const bold = jp.boldBytes ? await pdf.embedFont(jp.boldBytes, { subset: false, features: TRUCK_NO_FEATURES }) : null;
-  const cLines = Array.isArray(comment) ? comment : truckTextToLines(comment);
   const lay = truckRichFit(cLines, { regular: font, bold }, cW - 4, cH - 4);
   let ty = MEMO_BOT + cH - 2;
   lay.lines.forEach(l => {
@@ -4927,33 +5008,15 @@ async function buildTruckFormPdf(ctx, rows, comment, truckName, jp){
     });
     ty -= l.h;
   });
-  // ⑥ 下：作業チェックリスト（日付・担当欄と右の欄も入力欄）
-  const CL_TOP = MAIN_BOTTOM - 3 * mm, CL_BOT = M, CL_H = CL_TOP - CL_BOT, C1 = 40 * mm, C2 = 55 * mm;
-  const list = ['引継ぎ担当者名', '搬入', '通関', 'D/Rチェック', 'FREIGHT MEMO', 'B/L 発行', 'DOCUMENTS作成', '銀行買い取り', 'L/S 申請', '輸入者へ連絡'];
-  const RH = CL_H / (list.length + 0.5);
-  rect(M, CL_BOT, PW, CL_H, 1.0);
-  let cy = CL_TOP;
-  list.forEach((it, i) => {
-    cy -= RH;
-    line(M, cy, M + PW, cy, 0.5, LGRAY);
-    line(M + C1, cy, M + C1, cy + RH, 0.5);
-    line(M + C1 + C2, cy, M + C1 + C2, cy + RH, 0.5);
-    text(it, M + C1 / 2 - font.widthOfTextAtSize(it, 10) / 2, cy + RH * 0.3, 10);
-    text('→', M + C1 + C2 + 5 * mm, cy + RH * 0.3, 10);
-    let rx = M + C1 + C2 + 10 * mm;
-    if(it === 'B/L 発行'){
-      text('問題点', M + C1 + C2 + 15 * mm, cy + RH * 0.5, 8, GRAY);
-      text('フィードバック', M + C1 + C2 + 15 * mm, cy + RH * 0.15, 8, GRAY);
-      rx = M + C1 + C2 + 15 * mm + font.widthOfTextAtSize('フィードバック', 8) + 2 * mm;
-    }
-    field(`cl${i + 1}_mid`, '', M + C1 + 1, cy + 1, C2 - 2, RH - 2, 10);
-    field(`cl${i + 1}_right`, '', rx, cy + 1, M + PW - rx - 1, RH - 2, 10);
-  });
+  // ⑥ 下：連絡事項の箱（箱全体が1つの複数行の入力欄。1行目に見出し）
+  rect(M, M, PW, MAIN_BOTTOM - M, 1.0);
+  field('memo_box', TRUCK_NOTE_LABEL + '\n', M + 2 * mm, M + 1.5 * mm, PW - 4 * mm, MAIN_BOTTOM - M - 3 * mm, 12, { multiline: true, fontSize: 12 });
   // 下余白：Powered by（✦ はフォントに無いため図形で描く）
   const pw = 'Powered by LEENAI Automation System', ps = 7.5;
   const pwX = W / 2 - (font.widthOfTextAtSize(pw, ps) + 9) / 2, pwY = M / 2 - 2;
   page.drawSvgPath('M 0 -3.5 L 0.9 -0.9 L 3.5 0 L 0.9 0.9 L 0 3.5 L -0.9 0.9 L -3.5 0 L -0.9 -0.9 Z', { x: pwX + 3.5, y: pwY + 2.6, color: GRAY });
   text(pw, pwX + 9, pwY, ps, GRAY);
+  });
   form.updateFieldAppearances(font); // 入力欄の表示をこのフォントで作る（開いた時から値が見え、日本語で直せる）
   // 開いた時にビューアーの「フィールドの強調表示」（青い網掛け）を切る（Acrobat・Foxit共通。他のJSは入れない）
   pdf.catalog.set(PDFLib.PDFName.of('OpenAction'), pdf.context.register(pdf.context.obj({
@@ -5039,10 +5102,10 @@ async function submitTruck(btnEl){
   try {
     for(const t of targets){
       const rows = truckRowsFor(t.name);
-      const comment = st.comments[t.name] || { text: '' }; // 書式つき（lines）があればそのまま渡す
-      const bytes = await generateTruckPdf(st.ctx, rows, comment, t.name);
+      const pages = truckCmtUnits(t).map(u => ({ rows: u.rows, packerJp: u.packerJp, comment: st.comments[u.key] || { text: '' } })); // 書式つき（lines）があればそのまま渡す
+      const bytes = await generateTruckPdf(st.ctx, pages, t.name);
       outs.push({ truck: t.name, fax: t.fax, numbers: truckFaxNumbers(t.fax), filename: truckFileName(st.ctx, t.name), bytes, count: rows.length,
-        lwMail: truckIsLwMail(t) ? buildLwMail(st.ctx, rows, t, st.master) : null }); // v1.56: 引取番号メールの内容（この時点の値）
+        lwMails: truckIsLwMail(t) ? buildLwMails(st.ctx, rows, t, st.master) : null }); // v1.56: 引取番号メールの内容（この時点の値）
     }
   } catch(e) {
     if(msg){ msg.className = 'ce-msg error'; msg.textContent = 'PDF作成に失敗しました: ' + e.message; }
@@ -5075,7 +5138,7 @@ function renderTruckResult(helperOk){
   if(!el) return;
   const h = s => escapeXmlText(s == null ? '' : String(s));
   const multi = _truckOutputs.length > 1;
-  const lwBtn = (o, i) => o.lwMail ? `<button class="btn truck-lwmail truck-lwmail-res" type="button" onclick="openLwMailFromResult(${i})">📧 引取番号メール</button><span class="truck-lw-status" id="truckLwStatus${i}">${o.lwDone ? '✅ 下書き作成済み' : ''}</span>` : '';
+  const lwBtn = (o, i) => o.lwMails ? `<button class="btn truck-lwmail truck-lwmail-res" type="button" onclick="openLwMailFromResult(${i})">📧 引取番号メール</button><span class="truck-lw-status" id="truckLwStatus${i}">${truckLwDoneText(o)}</span>` : '';
   // v1.40: 会社ごとに短い1箱（宛先・ファイル名・3ステップ・ボタン）。ボタンの動きは従来どおり
   el.innerHTML = `<div class="truck-result">
     ${multi ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
@@ -5090,7 +5153,7 @@ function renderTruckResult(helperOk){
              <li>PDFで確認・修正 → <kbd>Ctrl+S</kbd> で保存</li>
              <li>「確認完了 → FAX画面を開く」</li>
              <li>FAX画面で<strong>【送信開始】</strong></li>
-             ${o.lwMail ? '<li>引取番号メールを作成</li>' : ''}
+             ${o.lwMails ? '<li>引取番号メールを作成</li>' : ''}
            </ol>
            ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}${lwBtn(o, i)}`
         : `<div class="truck-res-nohelper">${helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください</div>
