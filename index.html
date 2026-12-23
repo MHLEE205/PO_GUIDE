@@ -1126,7 +1126,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.62',
+  version:     '1.63',
   date:        '2026-12-24',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -5345,7 +5345,8 @@ async function truckSendFax(i, btnEl){
 // ・同時の変更は eTag（If-Match／新規は If-None-Match）で検知し、読み直してやり直す
 // ════════════════════════════════════════════
 const HIST_DIR = '送信履歴', HIST_SHEET = '送信履歴';
-const HIST_OPENED = 'FAX画面を開いた', HIST_PRINT = '印刷画面を開いた', HIST_SENT = '送信済み', HIST_DRAFT = 'メール下書き作成';
+// v1.63: 送っていない記録も消さずに残し、「未送信」と分かる文字にする（v1.62までの「FAX画面を開いた」「印刷画面を開いた」も未送信として扱う）
+const HIST_OPENED = 'FAX画面を開いた（未送信）', HIST_PRINT = '印刷画面を開いた（未送信）', HIST_NOT_SENT = '未送信（送信していない を選択）', HIST_SENT = '送信済み', HIST_DRAFT = 'メール下書き作成';
 const HIST_COLS = [['at','日時',19],['staff','担当者',14],['kind','種類',18],['port','港',9],['carrier','船社',16],['bkg','BKG',20],['inv','INV',18],
   ['to','宛先',26],['dest','FAX番号/メール宛先',34],['qty','本数',7],['packer','パッカー',24],['file','ファイル名',30],['status','状態',20],['sentAt','送信確認時刻',19],['pdf','PDF',34],['fixed','修正版',9],['id','行ID',38]];
 const HIST_NEW_KEYS = ['pdf', 'fixed']; // v1.61で増えた列（v1.60のファイルには見出しごと足す。空の時は書かない）
@@ -5583,7 +5584,32 @@ async function histPutRows(zip, rows){
     xml = xml.replace(/(<(?:dimension|autoFilter)\b[^>]*?\bref="[A-Z]+\d+:[A-Z]+)(\d+)"/g, (all, a, n) => +n < lastNo ? `${a}${lastNo}"` : all);
   }
   if(links.length) xml = await histSetHyperlinks(zip, path, xml, links);
+  xml = await histSetUnsentColor(zip, xml, colOf);
   zip.file(path, xml);
+}
+// 未送信の行を薄い灰色の文字にする条件付き書式（状態が「送信済み」に変わると自動で普通の色に戻る）。無いファイルにだけ足す
+async function histSetUnsentColor(zip, xml, colOf){
+  if(/<cfRule\b[\s\S]*?未送信/.test(xml)) return xml;
+  const f = zip.file('xl/styles.xml');
+  if(!f) return xml;
+  let st = await f.async('string');
+  const id = (st.match(/<dxf\b/g) || []).length, dxf = '<dxf><font><color rgb="FF9A9A9A"/></font></dxf>';
+  if(/<\/dxfs>/.test(st)) st = st.replace('</dxfs>', dxf + '</dxfs>').replace(/<dxfs\b[^>]*>/, `<dxfs count="${id + 1}">`);
+  else if(/<dxfs\b[^>]*\/>/.test(st)) st = st.replace(/<dxfs\b[^>]*\/>/, `<dxfs count="1">${dxf}</dxfs>`);
+  else st = st.replace(/<\/cellStyles>|<\/cellXfs>(?![\s\S]*<\/cellStyles>)/, m => `${m}<dxfs count="1">${dxf}</dxfs>`);
+  if((st.match(/<dxf\b/g) || []).length !== id + 1) return xml; // 形式が違う時は色を付けないだけ
+  zip.file('xl/styles.xml', st);
+  const idx = Object.values(colOf).map(xlsxColIdx), c = `$${colOf.status}2`;
+  const pri = Math.max(0, ...[...xml.matchAll(/\bpriority="(\d+)"/g)].map(m => +m[1])) + 1;
+  const formula = histXml(`OR(ISNUMBER(SEARCH("未送信",${c})),${c}="FAX画面を開いた",${c}="印刷画面を開いた")`);
+  const at = histSheetPos(xml, 'dataValidations|hyperlinks|');
+  return xml.slice(0, at) + `<conditionalFormatting sqref="${histColName(Math.min(...idx))}2:${histColName(Math.max(...idx))}1048576"><cfRule type="expression" dxfId="${id}" priority="${pri}"><formula>${formula}</formula></cfRule></conditionalFormatting>` + xml.slice(at);
+}
+// シートXMLの要素は順番が決まっている：before の要素と、印刷設定・図・表などより前の位置を返す
+function histSheetPos(xml, before=''){
+  const end = xml.indexOf('</sheetData>');
+  const m = xml.slice(end).match(new RegExp(`<(?:${before}printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\\b|</worksheet>`));
+  return end + m.index;
 }
 // セルにリンクを付ける（HYPERLINK関数は255文字までなので、シートのリンク情報に書く）。同じセルの前のリンクは置き換える
 async function histSetHyperlinks(zip, sheetPath, xml, links){
@@ -5603,9 +5629,7 @@ async function histSetHyperlinks(zip, sheetPath, xml, links){
   xml = xml.replace(/<hyperlinks\b[^>]*(?:\/>|>\s*<\/hyperlinks>)/, '');
   let at = xml.indexOf('</hyperlinks>');
   if(at < 0){ // 並び順の決まり：hyperlinks は印刷設定・図・表などより前
-    const end = xml.indexOf('</sheetData>');
-    const m = xml.slice(end).match(/<(?:printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/);
-    at = end + m.index;
+    at = histSheetPos(xml);
     tags = `<hyperlinks>${tags}</hyperlinks>`;
   }
   const re = rels.lastIndexOf('</Relationships>');
@@ -5625,7 +5649,7 @@ function histAttach(o, base){
 function histFaxOpened(o, ch={}, status=HIST_OPENED){
   try {
     if(!o || !o.histBase) return;
-    ch = { ...ch, status };
+    ch = { ...ch, status, sentAt: '' };
     if(o.hist && o.hist.status !== HIST_SENT){
       if(Object.keys(ch).some(k => o.hist[k] !== ch[k])){ Object.assign(o.hist, ch); histSave(o.hist); }
     } else o.hist = histAdd({ ...o.histBase, ...ch, key: o.histKey, localName: String(o.savedPath || '').split(/[\\/]/).pop() },
@@ -5741,7 +5765,7 @@ function histAskLeave(go, docs){
 function histLeavePaint(){
   const st = _histLeave;
   if(!st) return;
-  st.rows = st.rows.filter(r => r.status !== HIST_SENT && !_histSkip.has(r.bkg));
+  st.rows = st.rows.filter(r => r.status !== HIST_SENT && r.status !== HIST_NOT_SENT); // 同じBKGの別の宛先（TRUCK 2社等）は1件ずつ答える
   if(!st.rows.length){ histLeaveBack(); st.go(); return; }
   let ov = document.getElementById('histLeaveOverlay');
   if(!ov){ ov = document.createElement('div'); ov.id = 'histLeaveOverlay'; ov.className = 'ce-overlay hist-leave-overlay'; document.body.appendChild(ov); }
@@ -5754,7 +5778,15 @@ function histLeavePaint(){
     <div class="ce-actions"><button class="ce-cancel" type="button" onclick="histLeaveBack()">戻る</button></div>
   </div>`;
 }
-function histLeaveNo(id){ const r = _hist.rows.get(id); if(r) _histSkip.add(r.bkg); histLeavePaint(); }
+function histLeaveNo(id){
+  const r = _hist.rows.get(id);
+  if(r && r.status !== HIST_SENT){
+    _histSkip.add(r.bkg);
+    r.status = HIST_NOT_SENT; r.sentAt = histNow(); // v1.63: 答えた時刻も残す
+    histSave(r);
+  }
+  histLeavePaint();
+}
 function histLeaveBack(){ _histLeave = null; const ov = document.getElementById('histLeaveOverlay'); if(ov){ ov.hidden = true; ov.innerHTML = ''; } }
 // ページを閉じる・再読み込み：ブラウザの標準の警告（文字は変えられない）。mailto: リンクはページが変わらないので除く
 let _histMailto = 0;
