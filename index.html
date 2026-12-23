@@ -472,7 +472,27 @@
   #histMenu summary::-webkit-details-marker{display:none;}
   #histAll{position:absolute;right:0;top:calc(100% + 4px);z-index:50;padding:9px 14px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);}
   .hist-sent-btn{background:#15803d;color:#fff;padding:9px 16px;font-size:14px;font-weight:800;border-radius:8px;margin:4px 8px 0 0;}
-  .hist-sent-btn.done{background:var(--surface2);color:var(--text2);border:1px solid var(--border);cursor:default;}
+  .fax-box{border:1px solid var(--fax-border);border-radius:8px;padding:12px 16px;margin-bottom:8px;}
+  .fax-file{font-size:14px;font-weight:700;font-family:var(--font-mono);cursor:help;width:max-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+  .fax-hint{font-size:13px;color:var(--text2);margin:2px 0;}
+  .fax-info{cursor:help;color:var(--accent);font-weight:700;}
+  .fax-status{font-size:14px;font-weight:700;margin:4px 0;}
+  .fax-status:empty{display:none;}
+  .fax-dest{font-size:14px;margin:4px 0;}
+  .fax-btns{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:6px 0;}
+  .fax-btns .btn,.fax-done .btn{margin:0;}
+  .fax-main-btn{background:var(--accent2);color:#fff;padding:10px 24px;font-size:15px;font-weight:800;border-radius:8px;}
+  .fax-btns .btn:disabled{opacity:.5;cursor:default;}
+  .fax-small{font-size:12px;font-weight:600;padding:6px 12px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);cursor:pointer;}
+  .fax-link,.truck-dl-btn.fax-link{background:none;border:0;padding:0;margin:0;font-size:11px;color:var(--text2);text-decoration:underline;cursor:pointer;}
+  .fax-foot,.fax-foot summary{font-size:11px;color:var(--text2);}
+  .fax-foot{margin-top:6px;}
+  .fax-foot summary{cursor:pointer;}
+  .fax-foot a{color:var(--accent);}
+  .fax-done{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:14px;}
+  .hist-leave-overlay{z-index:10000;}
+  .hist-leave-box{width:460px;}
+  .hist-leave-row{padding:10px 0;border-top:1px solid var(--border);font-size:13px;color:var(--text);}
   .hist-sent-box p{font-size:13px;margin:8px 0;color:var(--text);}
   .hist-drop{display:block;width:100%;padding:26px 14px;border:2px dashed var(--accent);border-radius:10px;background:var(--surface2);color:var(--text);font-size:15px;font-weight:800;cursor:pointer;word-break:break-all;}
   .hist-drop small{font-size:11px;font-weight:400;color:var(--text2);}
@@ -1106,7 +1126,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.61',
+  version:     '1.62',
   date:        '2026-12-24',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -2610,11 +2630,10 @@ function showFaxPrintButton(mode=''){
     area.style.marginTop = '8px';
     resultEl.appendChild(area);
   }
-  area.innerHTML = `<div id="faxAutoArea"></div>
-    <div id="faxPrintManual">
-      <button class="btn" style="background:var(--accent);color:#fff;padding:9px 18px;font-weight:800;border-radius:6px;" onclick="printPdfForFax()">📠 FAXで送信（印刷ダイアログを開く）</button> ${histSlotHtml(_lastFilledPdf)}
-      <div style="font-size:11px;color:var(--text2);margin-top:4px;">印刷ダイアログの「プリンター」一覧から複合機のFAX項目を選んで送信してください。</div>
-    </div>`;
+  const o = _lastFilledPdf;
+  o.mode = mode; o.helper = null; o.statusId = 'faxAutoStatus'; o.target = currentFaxTarget();
+  area.innerHTML = '<div id="faxAutoArea"></div><div id="faxPrintManual"></div>';
+  if(mode !== 'opened') poFaxPaint(); // ツールで開いた直後は接続確認後に描く
   renderFaxAutoArea(mode);
 }
 
@@ -2690,52 +2709,54 @@ async function openPdfViaHelper(bytes, filename){
 }
 
 async function renderFaxAutoArea(mode=''){
-  const el = document.getElementById('faxAutoArea');
-  if(!el) return;
+  const o = _lastFilledPdf;
+  if(!document.getElementById('faxAutoArea') || !o) return;
   let status = null;
   try { status = await faxHelperFetch('/status'); } catch(e) { status = null; }
-  if(!status?.ok){
-    el.innerHTML = `<div style="font-size:11px;color:var(--text2);margin-bottom:6px;">💡 FAX自動入力ツール（POFaxHelper）を起動しておくと、FAX番号・宛先名の入力まで自動化できます。
-      <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ。ダウンロード後に実行すると常駐し、次回からWindows起動時に自動起動します）</div>`;
+  if(o !== _lastFilledPdf) return; // 確認中に新しいP/Oに切り替わった
+  o.helper = status?.ok ? status : null;
+  poFaxPaint();
+  if(!o.helper) return;
+  if(mode === 'opened' && o.docId) return; // 確認ウィンドウからFAXした時は histWatchDoc が追いかける
+  if(mode === 'auto' && o.target.numbers.length) sendFaxViaHelper();
+  else if(!o.target.numbers.length) faxShow(o, '⚠️ FAX番号が見つかりません。「送信先を変更する」に番号を入力してください。', 'var(--warn)');
+}
+// P/O の箱を描く。ツール接続中は faxAutoArea、未接続のPCは faxPrintManual（印刷ダイアログ方式）に出す
+function poFaxPaint(){
+  const o = _lastFilledPdf, el = document.getElementById('faxAutoArea'), manual = document.getElementById('faxPrintManual');
+  if(!o || !el || !manual) return;
+  const h = s => escapeXmlText(s == null ? '' : String(s)), st = o.helper;
+  poFaxKeepInputs(o);
+  if(!st){
+    el.innerHTML = '';
+    manual.style.display = '';
+    manual.innerHTML = `<div class="fax-box">${faxBoxHtml(o, { print: true, open: 'printPdfForFax()', label: '📠 FAXで送信（印刷ダイアログを開く）', hint: 'プリンター一覧から FAX を選んで送信', info: FAX_INFO_PRINT })}
+      <div class="fax-foot">💡 POFaxHelper を入れるとFAX番号の入力まで自動 — <a href="${FAX_HELPER_DOWNLOAD_URL}">ダウンロード</a>（初回のみ）</div></div>`;
     return;
   }
-  const target = currentFaxTarget();
-  const bkgNo = lastBkgContext?.bkgNo || '';
-  const printers = status.printers || [];
-  const printerSel = printers.length > 1
-    ? `<select id="faxAutoPrinter" onchange="setFaxHelperPrinter(this.value)" style="font-size:11px;">${printers.map(p => `<option ${p === status.printer ? 'selected' : ''}>${escapeXmlText(p)}</option>`).join('')}</select>`
-    : `<strong>${escapeXmlText(status.printer || '（FAXプリンターなし）')}</strong>`;
-  // ツール接続中は印刷ダイアログ方式のボタンを隠す（関数・要素は残し、ツール未接続時は従来どおり表示）
-  const manual = document.getElementById('faxPrintManual');
-  if(manual) manual.style.display = 'none';
-  const isOpened = mode === 'opened' && _lastFilledPdf?.docId;
-  const canAuto = mode === 'auto' && target.numbers.length > 0;
-  const needUpdate = !faxHelperAtLeast(status.version, '1.2.0');
-  const openedNote = isOpened
-    ? `<div style="font-size:12px;margin-bottom:6px;">📝 PDFを保存して${_lastFilledPdf.openedInApp ? '開きました' : '保存しました（自動で開けなかったため、下記ファイルを開いてください）'}：<code style="font-size:11px;">${escapeXmlText(_lastFilledPdf.savedPath || '')}</code><br>
-       内容を確認し、修正する場合は <strong>PDFの画面で修正して保存（Ctrl+S）してから</strong>、画面中央の確認ウィンドウまたは下のボタンで「確認完了 → FAX画面を開く」を押してください。保存した最終版がFAXされます。</div>` : '';
-  const mainBtnLabel = isOpened ? '📠 確認完了 → FAX画面を開く' : '🔁 FAX画面をもう一度開く';
-  // 送信先の入力欄は通常は折りたたみ（FAX画面上でも確認・修正できるため）。番号が取れない場合のみ開いておく
-  el.innerHTML = `<div style="border:1px solid var(--fax-border);border-radius:6px;padding:8px 10px;margin-bottom:8px;">
-    ${openedNote}
-    <div id="faxAutoStatus" style="font-size:13px;font-weight:700;margin-bottom:6px;"></div>
-    <div style="font-size:12px;margin-bottom:6px;">送信先: <strong>${escapeXmlText(target.numbers.join(' / ') || '（FAX番号未設定）')}</strong>　${escapeXmlText(target.name)}</div>
-    <button class="btn" style="background:var(--accent2);color:#fff;padding:${isOpened ? '9px 18px;font-weight:800' : '7px 14px;font-weight:700'};border-radius:6px;" onclick="sendFaxViaHelper(this)">${mainBtnLabel}</button> ${histSlotHtml(_lastFilledPdf)}
-    ${needUpdate ? `<div style="font-size:11px;color:var(--warn);margin-top:6px;">⬆️ FAX自動入力ツールの新しいバージョンがあります（PDFを開いて確認・修正し、確認ウィンドウからFAXする機能）。トレイのアイコンから終了し、<a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">新しいバージョン</a>をダウンロードして実行してください。</div>` : ''}
-    <details style="margin-top:6px;" ${target.numbers.length ? '' : 'open'}>
-      <summary style="font-size:11px;color:var(--text2);cursor:pointer;">送信先を変更する</summary>
+  const printers = st.printers || [], needUpdate = !faxHelperAtLeast(st.version, '1.2.0'), numbers = o.editNum ?? o.target.numbers.join(' / ');
+  const foot = `<details class="fax-foot" id="faxAutoFoot" ${o.footOpen ?? !o.target.numbers.length ? 'open' : ''}>
+      <summary>送信先を変更する ・ 🟢 FAX自動入力ツール接続中（v${h(st.version)}）／ プリンター: ${h(st.printer || '（FAXプリンターなし）')}</summary>
       <div class="edit-grid" style="margin-top:6px;">
-        <label>FAX番号（複数は「/」区切り）<input type="text" id="faxAutoNumbers" value="${escapeXmlText(target.numbers.join(' / '))}"></label>
-        <label>宛先名（FAX画面の「名前」欄）<input type="text" id="faxAutoName" value="${escapeXmlText(`${bkgNo} ${target.name}`.trim())}"></label>
+        <label>FAX番号（複数は「/」区切り）<input type="text" id="faxAutoNumbers" value="${h(numbers)}"></label>
+        <label>宛先名（FAX画面の「名前」欄）<input type="text" id="faxAutoName" value="${h(o.editName ?? poFaxRecipient(o))}"></label>
+        ${printers.length > 1 ? `<label>プリンター<select id="faxAutoPrinter" onchange="setFaxHelperPrinter(this.value)">${printers.map(p => `<option ${p === st.printer ? 'selected' : ''}>${h(p)}</option>`).join('')}</select></label>` : ''}
       </div>
     </details>
-    <div style="font-size:10px;color:var(--text2);margin-top:6px;">🟢 FAX自動入力ツール接続中（v${escapeXmlText(status.version || '')}） ／ プリンター: ${printerSel}</div>
-  </div>`;
-  const reopenBtn = el.querySelector('button');
-  if(isOpened) watchDocFax(_lastFilledPdf.docId);
-  if(canAuto) sendFaxViaHelper(reopenBtn);
-  else if(!target.numbers.length) document.getElementById('faxAutoStatus').innerHTML =
-    `<span style="color:var(--warn)">⚠️ FAX番号が見つかりません。「送信先を変更する」に番号を入力して「FAX画面をもう一度開く」を押してください。</span>`;
+    ${needUpdate ? `<div class="fax-foot" style="color:var(--warn);">⬆️ FAX自動入力ツールの新しいバージョンがあります — <a href="${FAX_HELPER_DOWNLOAD_URL}">ダウンロード</a>（トレイのアイコンから終了してから実行）</div>` : ''}`;
+  el.innerHTML = `<div class="fax-box">${faxBoxHtml(o, { open: 'sendFaxViaHelper()', foot,
+    hint: o.docId ? FAX_HINT_EDIT : '', info: FAX_INFO_OPENED, warn: o.docId && !o.openedInApp ? FAX_WARN_NOT_OPENED : '' })}</div>`;
+  // 自動入力に失敗した時だけ、印刷ダイアログ方式のボタンも出す
+  manual.style.display = o.faxFailed && faxStage(o) === 1 ? '' : 'none';
+  manual.innerHTML = '<button class="fax-small" type="button" onclick="printPdfForFax()">📠 FAXで送信（印刷ダイアログを開く）</button>';
+}
+const poFaxRecipient = o => `${o.histBase?.bkg || ''} ${o.target?.name || ''}`.trim();
+// 「送信先を変更する」に入力した内容・開閉を、描き直しても残す
+function poFaxKeepInputs(o){
+  const n = document.getElementById('faxAutoNumbers'), m = document.getElementById('faxAutoName'), d = document.getElementById('faxAutoFoot');
+  if(n) o.editNum = n.value;
+  if(m) o.editName = m.value;
+  if(d) o.footOpen = d.open;
 }
 
 async function setFaxHelperPrinter(printer){
@@ -2750,48 +2771,110 @@ function bytesToBase64(bytes){
   return btoa(bin);
 }
 
-async function sendFaxViaHelper(btnEl){
-  if(!_lastFilledPdf){ alert('先に「P/O自動作成」でPDFを作成してください。'); return; }
-  const pdf = _lastFilledPdf;
-  const statusEl = document.getElementById('faxAutoStatus');
-  const numbers = (document.getElementById('faxAutoNumbers')?.value || '').split('/').map(s => s.trim()).filter(Boolean);
-  const recipient = document.getElementById('faxAutoName')?.value.trim() || '';
+async function sendFaxViaHelper(){
+  const o = _lastFilledPdf;
+  if(!o){ alert('先に「P/O自動作成」でPDFを作成してください。'); return; }
+  if(o.running && !o.manual) return;
+  poFaxKeepInputs(o);
+  const numbers = (o.editNum ?? o.target?.numbers.join('/') ?? '').split('/').map(s => s.trim()).filter(Boolean);
+  const recipient = (o.editName ?? poFaxRecipient(o)).trim();
   if(!numbers.length){ alert('FAX番号を入力してください。'); return; }
-  const show = (msg, color='var(--text)') => { if(statusEl) statusEl.innerHTML = `<span style="color:${color}">${escapeXmlText(msg)}</span>`; };
-  btnEl.disabled = true;
-  show('⏳ FAX画面を開いています…');
+  o.running = true; o.manual = false; o.faxFailed = false;
+  o.st = { msg: '⏳ FAX画面を開いています…', color: 'var(--text)' };
+  faxPaint(o);
   try {
     const { job_id } = await faxHelperFetch('/fax', {
       method:'POST', headers:{'Content-Type':'application/json'},
       // ツールで開いたPDFがある場合はそのファイル（利用者が修正・保存した最終版）を送る
-      body: JSON.stringify(_lastFilledPdf.docId
-        ? { doc_id: _lastFilledPdf.docId, fax_numbers: numbers, recipient }
-        : { pdf_base64: bytesToBase64(_lastFilledPdf.bytes), filename: _lastFilledPdf.filename, fax_numbers: numbers, recipient })
+      body: JSON.stringify(o.docId
+        ? { doc_id: o.docId, fax_numbers: numbers, recipient }
+        : { pdf_base64: bytesToBase64(o.bytes), filename: o.filename, fax_numbers: numbers, recipient })
     }, 15000);
-    _lastFilledPdf.faxJobId = job_id;
-    const bkg = pdf.histBase?.bkg || '';
-    histFaxOpened(pdf, { dest: numbers.join(' / '), to: (bkg && recipient.startsWith(bkg) ? recipient.slice(bkg.length) : recipient).trim() || pdf.histBase?.to || '' });
-    await pollFaxJob(job_id, show);
+    const bkg = o.histBase?.bkg || '';
+    histFaxOpened(o, { dest: numbers.join(' / '), to: (bkg && recipient.startsWith(bkg) ? recipient.slice(bkg.length) : recipient).trim() || o.histBase?.to || '' });
+    await faxFollow(o, job_id);
   } catch(e) {
-    show('❌ FAX自動入力エラー: ' + e.message + '（下の「印刷ダイアログを開く」から手動で送信できます）', 'var(--warn)');
-    const manual = document.getElementById('faxPrintManual');
-    if(manual) manual.style.display = '';
+    o.running = false; o.faxFailed = true;
+    o.st = { msg: '❌ FAX自動入力エラー: ' + e.message + '（「印刷ダイアログを開く」から手動で送信できます）', color: 'var(--warn)' };
+    faxPaint(o);
+  }
+}
+
+// ── v1.62: FAXの箱（P/O・TRUCK 共通の形）。段階ごとに必要なものだけ出す ──
+// 1 = PDF作成後（FAX画面を開いている間も）／ 2 = FAX画面が閉じた後（送信したかの確認）／ 3 = 送信済み（1行に折りたたむ）
+// o = PDF1つ分（_lastFilledPdf または _truckOutputs[i]）。o.running = FAX画面の自動入力中, o.manual = 手動で入力する画面, o.st = 進み具合の表示
+function faxStage(o){
+  if(o.running && !o.manual) return 1;
+  if(!o.hist) return 1;
+  return o.hist.status === HIST_SENT ? 3 : 2;
+}
+function faxShow(o, msg, color='var(--text)'){
+  o.st = msg ? { msg, color } : null;
+  const el = o.statusId && document.getElementById(o.statusId);
+  if(el) el.innerHTML = faxStatusHtml(o);
+}
+const faxStatusHtml = o => o.st ? `<span style="color:${o.st.color}">${escapeXmlText(o.st.msg)}</span>` : '';
+const faxInfoHtml = t => `<span class="fax-info" tabindex="0" title="${escapeXmlText(t)}">ⓘ</span>`;
+const FAX_INFO_OPENED = 'PDFの画面で内容を確認し、修正した時は保存（Ctrl+S）してください。画面中央の確認ウィンドウの「確認完了 → FAX画面を開く」でも、下のボタンでも同じです。保存した最終版がFAXされます。FAX画面では内容を確認して【送信開始】を押してください。';
+const FAX_INFO_PRINT = '印刷ダイアログの「プリンター」一覧から複合機のFAX項目を選んで送信してください。';
+// v: { open: ボタンのonclick, btnClass, head, hint, info, warn, extra: 横に並べるボタン, foot, noOpen }
+function faxBoxHtml(o, v){
+  const h = s => escapeXmlText(s == null ? '' : String(s));
+  const stage = faxStage(o), row = o.hist || o.histBase || {}, print = !!v.print;
+  const st = `<div class="fax-status" id="${o.statusId}" role="status">${faxStatusHtml(o)}</div>`;
+  const again = print ? 'もう一度印刷画面を開く' : 'もう一度FAX画面を開く';
+  if(stage === 3) return `<div class="fax-done"><span>✅ 送信済み ${h((row.sentAt || '').slice(11, 16))} ・ <strong>${h(row.dest)}</strong>　${h(row.to)}</span>
+    <button class="fax-link fax-reopen" type="button" onclick="${v.open}">${again}</button>${v.extra || ''}</div>${st}`;
+  if(stage === 2){
+    if(!o.st) o.st = { msg: row.status === HIST_PRINT ? '印刷画面を開きました' : 'FAX画面を開きました', color: 'var(--text)' };
+    return `${v.head || ''}<div class="fax-status" id="${o.statusId}" role="status">${faxStatusHtml(o)}</div>
+      <div class="fax-dest">送信先 <strong>${h(row.dest || '（FAX番号未設定）')}</strong>　${h(row.to)}</div>
+      <div class="fax-btns"><button class="btn hist-sent-btn" type="button" onclick="histOpenSent('${o.hist.id}')" title="FAXを送信したら押してください（送信履歴に記録）">✅ 送信しました</button><button class="fax-small fax-reopen" type="button" onclick="${v.open}">${again}</button>${v.extra || ''}</div>
+      ${v.foot || ''}`;
+  }
+  return `${v.head || ''}<div class="fax-file" title="${h(o.savedPath || o.filename)}">📄 ${h(o.filename)}</div>
+    ${v.warn || ''}${v.hint ? `<div class="fax-hint">${v.hint} ${v.info ? faxInfoHtml(v.info) : ''}</div>` : ''}
+    ${st}
+    <div class="fax-btns">${v.noOpen ? '' : `<button class="btn ${v.btnClass || 'fax-main-btn'}" type="button" onclick="${v.open}" ${o.running ? 'disabled' : ''}>${v.label || '📠 FAX画面を開く'}</button>`}${v.extra || ''}</div>
+    ${v.foot || ''}`;
+}
+const FAX_HINT_EDIT = '修正する場合は PDF で修正して保存（Ctrl+S）';
+const FAX_WARN_NOT_OPENED = '<div class="truck-note-warn">⚠️ PDFを自動で開けませんでした — 保存先のファイルを開いてください（ファイル名にマウスで保存先を表示）</div>';
+// 箱の中身だけを今の段階で描き直す（表示中でなければ何もしない）
+function faxPaint(o){
+  if(o === _lastFilledPdf) return poFaxPaint();
+  const i = _truckOutputs.indexOf(o);
+  if(i >= 0) truckFaxPaint(i);
+}
+// FAX画面の進み具合を最後まで追いかけて、段階を切り替える（サイトのボタン・ツールの確認ウィンドウ共通）
+async function faxFollow(o, jobId, onInputDone){
+  const run = o.run = (o.run || 0) + 1, mine = () => o.run === run;
+  o.running = true; o.manual = false; o.faxJobId = jobId;
+  faxPaint(o);
+  try {
+    await pollFaxJob(jobId, (m, c) => { if(mine()) faxShow(o, m, c); }, onInputDone, state => {
+      if(mine() && state === 'manual' && !o.manual){ o.manual = true; faxPaint(o); } // 手動入力の画面は閉じたことが分からないため、すぐ確認の段階へ
+      return mine();
+    });
   } finally {
-    btnEl.disabled = false;
+    if(mine()){ o.running = false; o.manual = false; faxPaint(o); }
   }
 }
 
 // FAXジョブの進捗をツールから取得して表示（FAX画面が閉じられるまで）
-async function pollFaxJob(jobId, show, onInputDone){
+// onState(state) が false を返したら追いかけるのをやめる
+async function pollFaxJob(jobId, show, onInputDone, onState){
   const started = Date.now();
   while(Date.now() - started < 11*60*1000){
     await new Promise(r => setTimeout(r, 1000));
     const job = await faxHelperFetch(`/job/${jobId}`);
+    if(onState && onState(job.state) === false) return;
     if(['filled', 'manual', 'closed', 'timeout', 'error'].includes(job.state) && onInputDone){ onInputDone(); onInputDone = null; } // 自動入力が終わった
     if(job.state === 'filled')  show('✅ ' + job.message, 'var(--accent2)');
     if(job.state === 'printing') show('⏳ ' + job.message);
     if(job.state === 'manual')  show('⚠️ ' + job.message, 'var(--warn)');
-    if(job.state === 'closed' || job.state === 'timeout'){ show('ℹ️ ' + job.message, 'var(--text2)'); break; }
+    if(job.state === 'closed'){ show('FAX画面が閉じられました'); break; }
+    if(job.state === 'timeout'){ show('ℹ️ ' + job.message, 'var(--text2)'); break; }
     if(job.state === 'error'){ show('❌ ' + job.message, 'var(--warn)'); break; }
   }
 }
@@ -2817,6 +2900,7 @@ async function watchDocFax(docId){
 
 function printPdfForFax(){
   if(!_lastFilledPdf){ alert('先に「P/O自動作成」でPDFを作成してください。'); return; }
+  _lastFilledPdf.st = null;
   histFaxOpened(_lastFilledPdf, {}, HIST_PRINT); // v1.61: 送信履歴
   printPdfBytes(_lastFilledPdf.bytes);
 }
@@ -2844,6 +2928,7 @@ function printPdfBytes(bytes){
 async function autoFillDirect(port, carrierKey, btnEl){
   const hasFolder = port in PORT_FOLDER_URLS;
   if(!hasFolder || !lastBkgContext){ alert('先にBKG検索を行ってください。'); return; }
+  if(histAskLeave(() => autoFillDirect(port, carrierKey, btnEl), [_lastFilledPdf])) return; // 前のP/Oの箱が消えるため
   const origLabel = btnEl.innerHTML;
   btnEl.disabled = true; btnEl.textContent = '⏳ 検索中...';
   try {
@@ -3149,6 +3234,7 @@ let _b06Candidates = [];
 async function searchBkg(){
   const keyword = document.getElementById('bkgInput').value.trim().toUpperCase();
   if(!keyword){ alert('BKG No または Invoice No を入力してください'); return; }
+  if(histAskLeave(searchBkg)) return; // v1.62: 送信済みの確認
   clearMatch();
   b06PanelClose(); // 前の検索の B-06 パネルは閉じる
   showResult('<div class="loading-box"><div class="spinner"></div>COMPASSを照会中...</div>');
@@ -4308,6 +4394,7 @@ function openTruckDialogWith(ctx, data, master){
   ov.hidden = false;
   renderTruckDialog();
 }
+function truckCancel(){ if(!histAskLeave(closeTruckDialog)) closeTruckDialog(); } // v1.62: 送信済みの確認
 function closeTruckDialog(){
   closeLwMail();
   const ov = document.getElementById('truckOverlay');
@@ -4452,7 +4539,7 @@ function renderTruckDialog(){
     <div class="ce-msg" id="truckMsg"></div>
     <div class="truck-actions">
       <button class="ce-save truck-ok" type="button" id="truckOkBtn" onclick="submitTruck(this)" ${st.tentoCount && checkedTrucks.length && selGroups.length ? '' : 'disabled'}>${okLabel}</button>
-      <button class="ce-cancel truck-cancel" type="button" onclick="closeTruckDialog()">キャンセル</button>
+      <button class="ce-cancel truck-cancel" type="button" onclick="truckCancel()">キャンセル</button>
     </div>
     <details class="truck-cols"><summary>詳細</summary>COMPASSの確定データで作成します（${h(st.ctx.carrier)}）${colsNote ? `<br>COMPASS列 — ${colsNote}` : ''}</details>
   </div>`;
@@ -5138,6 +5225,7 @@ async function submitTruck(btnEl){
   const msg = document.getElementById('truckMsg');
   const targets = st.trucks.filter(t => t.checked);
   if(!targets.length){ alert('TRUCK会社を選んでください。'); return; }
+  if(histAskLeave(() => submitTruck(btnEl), _truckOutputs)) return; // 前のTRUCKの箱が消えるため
   btnEl.disabled = true; btnEl.textContent = '⏳ PDF作成中...';
   const outs = [];
   try {
@@ -5173,6 +5261,7 @@ async function submitTruck(btnEl){
     histAttach(o, o.histBase); // v1.60: 送信履歴（FAX画面を開いた時に1行）
     if(!o.docId){ triggerDownload(o.bytes, o.filename); o.downloaded = true; }
   }
+  outs.forEach(o => { o.helper = helper; });
   _truckOutputs = outs;
   closeTruckDialog();
   renderTruckResult(!!helper);
@@ -5180,33 +5269,26 @@ async function submitTruck(btnEl){
 function renderTruckResult(helperOk){
   const el = document.getElementById('truckResult');
   if(!el) return;
-  const h = s => escapeXmlText(s == null ? '' : String(s));
-  const multi = _truckOutputs.length > 1;
-  const lwBtn = (o, i) => o.lwMails ? `<button class="btn truck-lwmail truck-lwmail-res" type="button" onclick="openLwMailFromResult(${i})">📧 引取番号メール</button><span class="truck-lw-status" id="truckLwStatus${i}">${truckLwDoneText(o)}</span>` : '';
-  // v1.40: 会社ごとに短い1箱（宛先・ファイル名・3ステップ・ボタン）。ボタンの動きは従来どおり
+  // v1.62: 会社ごとの箱の中身は P/O と同じ形（faxBoxHtml）。段階が変わった時は箱の中身だけ描き直す
   el.innerHTML = `<div class="truck-result">
-    ${multi ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
-    ${_truckOutputs.map((o, i) => `<div class="truck-out ${truckColorClass(o.truck)}">
-      <div class="truck-res-head">📄 ${h(o.truck)} 御中 ・ ${o.count}本 ・ FAX ${h(o.numbers.join(' / ') || '（未登録）')}
-        ${multi ? `<span class="truck-order">${i + 1}枚目</span>` : ''}</div>
-      <div class="truck-res-file" title="${h(o.savedPath || o.filename)}">${h(o.filename)}</div>
-      ${!o.numbers.length ? `<div class="truck-note-warn">⚠️ FAX番号が未登録です（${h(TRUCK_EXCEL_NAME)} の D列）</div>` : ''}
-      ${o.docId
-        ? `${o.openedInApp ? '' : `<div class="truck-note-warn">⚠️ PDFを自動で開けませんでした — 保存先のファイルを開いてください（ファイル名にマウスで保存先を表示）</div>`}
-           <ol class="truck-steps">
-             <li>PDFで確認・修正 → <kbd>Ctrl+S</kbd> で保存</li>
-             <li>「確認完了 → FAX画面を開く」</li>
-             <li>FAX画面で<strong>【送信開始】</strong></li>
-             ${o.lwMails ? '<li>引取番号メールを作成</li>' : ''}
-           </ol>
-           ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}${lwBtn(o, i)}${histSlotHtml(o)}`
-        : `<div class="truck-res-nohelper">${helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください</div>
-           <button class="btn truck-fax-btn" type="button" onclick="truckPrintFax(${i})">🖨️ 印刷してFAX</button>${lwBtn(o, i)}${histSlotHtml(o)}`}
-      <button class="btn truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>
-      <div class="truck-hint" id="truckFaxStatus${i}"></div>
-    </div>`).join('')}
+    ${_truckOutputs.length > 1 ? '<div class="truck-res-order">🔁 1社ずつ順番に送信</div>' : ''}
+    ${_truckOutputs.map((o, i) => `<div class="truck-out ${truckColorClass(o.truck)}" id="truckBox${i}"></div>`).join('')}
     ${helperOk ? '' : `<div class="truck-hint">💡 POFaxHelper を入れるとFAX番号の入力まで自動 — <a href="${FAX_HELPER_DOWNLOAD_URL}" style="color:var(--accent);">ダウンロード</a>（初回のみ）</div>`}
   </div>`;
+  _truckOutputs.forEach((o, i) => { o.helperOk = helperOk; o.statusId = 'truckFaxStatus' + i; truckFaxPaint(i); });
+}
+function truckFaxPaint(i){
+  const o = _truckOutputs[i], el = document.getElementById('truckBox' + i);
+  if(!o || !el) return;
+  const h = s => escapeXmlText(s == null ? '' : String(s)), print = !o.docId;
+  el.innerHTML = faxBoxHtml(o, {
+    print, open: print ? `truckPrintFax(${i})` : `truckSendFax(${i}, this)`, btnClass: 'truck-fax-btn', label: print ? '🖨️ 印刷してFAX' : '📠 FAX画面を開く', noOpen: !print && !o.numbers.length,
+    head: `<div class="truck-res-head">${h(o.truck)} 御中 ・ ${o.count}本${_truckOutputs.length > 1 ? `<span class="truck-order">${i + 1}枚目</span>` : ''}</div>`,
+    warn: (o.numbers.length ? '' : `<div class="truck-note-warn">⚠️ FAX番号が未登録です（${h(TRUCK_EXCEL_NAME)} の D列）</div>`) + (!print && !o.openedInApp ? FAX_WARN_NOT_OPENED : ''),
+    hint: print ? `${o.helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください` : FAX_HINT_EDIT, info: print ? FAX_INFO_PRINT : FAX_INFO_OPENED,
+    extra: o.lwMails ? `<button class="btn truck-lwmail truck-lwmail-res" type="button" onclick="openLwMailFromResult(${i})">📧 引取番号メール</button><span class="truck-lw-status" id="truckLwStatus${i}">${truckLwDoneText(o)}</span>` : '',
+    foot: `<div class="fax-foot"><button class="fax-link truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>${o.helper ? ` ・ 🟢 FAX自動入力ツール接続中（v${h(o.helper.version)}）${o.helper.printer ? `／ プリンター: ${h(o.helper.printer)}` : ''}` : ''}</div>`
+  });
 }
 // v1.56: FAX自動入力中は、ヘルパーがWindows全体に送るキー（Alt・Tab・Enter・Ctrl+A・Delete・数字・Ctrl+V）が
 // FAX画面ではなくブラウザに入ってしまうと、BKG欄のEnterで再検索（結果の再描画・スクロール）や、フォーカスのあるボタン
@@ -5225,31 +5307,32 @@ window.addEventListener('keypress', truckFaxKeyGuard, true);
 function truckPrintFax(i){
   const o = _truckOutputs[i];
   if(!o) return;
+  o.st = null;
   histFaxOpened(o, {}, HIST_PRINT);
   printPdfBytes(o.bytes);
 }
 async function truckSendFax(i, btnEl){
   const o = _truckOutputs[i];
-  if(!o || !o.docId) return;
+  if(!o || !o.docId || (o.running && !o.manual)) return;
   // クリックしたボタンにフォーカスが残ると、入ってきた Enter/スペースで同じボタンが押されるため外す
-  try { btnEl.blur(); if(document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch(e) {}
+  try { btnEl?.blur(); if(document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch(e) {}
   _truckFaxGuard = Date.now() + TRUCK_FAX_GUARD_MAX_MS;
-  const statusEl = document.getElementById('truckFaxStatus' + i);
-  const show = (m, color = 'var(--text)') => { if(statusEl) statusEl.innerHTML = `<span style="color:${color}">${escapeXmlText(m)}</span>`; };
-  btnEl.disabled = true;
-  show('⏳ FAX画面を開いています…');
+  o.running = true; o.manual = false;
+  o.st = { msg: '⏳ FAX画面を開いています…', color: 'var(--text)' };
+  faxPaint(o);
   try {
     const { job_id } = await faxHelperFetch('/fax', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ doc_id: o.docId, fax_numbers: o.numbers, recipient: o.recipient })
     }, 15000);
     histFaxOpened(o);
-    await pollFaxJob(job_id, show, () => { _truckFaxGuard = 0; });
+    await faxFollow(o, job_id, () => { _truckFaxGuard = 0; });
   } catch(e) {
-    show('❌ FAX自動入力エラー: ' + e.message + '（「PDFを再ダウンロード」から手動で送信できます）', 'var(--warn)');
+    o.running = false;
+    o.st = { msg: '❌ FAX自動入力エラー: ' + e.message + '（「PDFを再ダウンロード」から手動で送信できます）', color: 'var(--warn)' };
+    faxPaint(o);
   } finally {
     _truckFaxGuard = 0;
-    btnEl.disabled = false;
   }
 }
 
@@ -5267,7 +5350,7 @@ const HIST_COLS = [['at','日時',19],['staff','担当者',14],['kind','種類',
   ['to','宛先',26],['dest','FAX番号/メール宛先',34],['qty','本数',7],['packer','パッカー',24],['file','ファイル名',30],['status','状態',20],['sentAt','送信確認時刻',19],['pdf','PDF',34],['fixed','修正版',9],['id','行ID',38]];
 const HIST_NEW_KEYS = ['pdf', 'fixed']; // v1.61で増えた列（v1.60のファイルには見出しごと足す。空の時は書かない）
 const HIST_UPDATE_KEYS = ['to', 'dest', 'status', 'sentAt', ...HIST_NEW_KEYS]; // 既にある行で書き換える列
-const _hist = { dirty: new Map(), uploads: new Map(), folders: new Set(), rows: new Map(), busy: false, staff: '', seq: 0 };
+const _hist = { dirty: new Map(), uploads: new Map(), folders: new Set(), docs: new Map(), rows: new Map(), busy: false, staff: '', seq: 0 };
 
 const histItemUrl = rel => `${GRAPH_API}/drives/${SP_DRIVE_ID}/root:/${encodeSpPath(rel ? `${PO_BASE_PATH}/${rel}` : PO_BASE_PATH)}`;
 async function histReq(url, opts={}){
@@ -5535,6 +5618,7 @@ const histQty = v => /^\d+$/.test(String(v == null ? '' : v).trim()) ? Number(v)
 function histAttach(o, base){
   o.histBase = base;
   o.histKey = 'h' + (++_hist.seq);
+  _hist.docs.set(o.histKey, o);
   if(o.docId) histWatchDoc(o);
 }
 // ch: 画面で直した FAX番号・宛先名。まだ送信済みでない行があれば増やさず、その行を使う（開き直し）
@@ -5558,21 +5642,15 @@ async function histWatchDoc(o){
     try {
       const doc = await faxHelperFetch(`/doc/${o.docId}`);
       ng = 0;
-      if(doc.job_id){ histFaxOpened(o); return; }
+      if(doc.job_id){
+        histFaxOpened(o);
+        if(!o.running) faxFollow(o, doc.job_id).catch(e => { console.warn('FAXの進み具合を確認できませんでした:', e.message); }); // 箱も同じ段階で表示
+        return;
+      }
     } catch(e) { if(++ng >= 3) return; }
   }
 }
-const histSlotHtml = o => o && o.histKey ? `<span class="hist-slot" data-hist-key="${o.histKey}">${histBtnHtml(o.hist)}</span>` : '';
-function histBtnHtml(row){
-  if(!row) return '';
-  return row.status === HIST_SENT
-    ? '<button class="btn hist-sent-btn done" type="button" disabled>送信済み ✓</button>'
-    : `<button class="btn hist-sent-btn" type="button" onclick="histOpenSent('${row.id}')" title="FAXを送信したら押してください（送信履歴に記録）">✅ 送信しました</button>`;
-}
-// 同じPDFの置き場所が2つある時（ツールの箱と印刷ボタンの横）は、先頭の1か所だけに出す
-function histPaint(o){
-  document.querySelectorAll(`[data-hist-key="${o.histKey}"]`).forEach((el, i) => { el.innerHTML = i ? '' : histBtnHtml(o.hist); });
-}
+function histPaint(o){ faxPaint(o); }
 // file: Foxit等で修正したPDF（あれば保存済みのPDFをこのファイルで上書きし「修正版」と記録）
 function histMarkSent(id, file){
   const row = _hist.rows.get(id);
@@ -5580,7 +5658,8 @@ function histMarkSent(id, file){
   row.status = HIST_SENT; row.sentAt = histNow();
   if(file) _hist.uploads.set(id, { row, bytes: file.bytes, name: row.file, mime: 'application/pdf', fixed: true });
   histSave(row);
-  if(row.key) histPaint({ histKey: row.key, hist: row });
+  const o = _hist.docs.get(row.key);
+  if(o && o.hist === row){ o.st = null; histPaint(o); }
 }
 // ── 「✅ 送信しました」の小さな窓（修正したPDFがあればドラッグ） ──
 let _histSent = null; // { id, file: {bytes, name}, wait: 名前が違うため確認中のファイル, seq }
@@ -5643,7 +5722,45 @@ function histConfirmSent(){
   if(!st || st.wait) return;
   histCloseSent();
   histMarkSent(st.id, st.file);
+  histLeavePaint(); // 画面を変える前の確認から来た時は、続き（残り or 元の動作）へ
 }
+
+// ── v1.62: 「送信しました」を押さずに画面を変えようとした時に一度だけ聞く ──
+const _histSkip = new Set(); // 「送信していない」と答えたBKG（もう聞かない）
+let _histLeave = null;       // { rows, go: 答え終わったら続ける動作 }
+const histUnsent = docs => [..._hist.rows.values()].filter(r => r.key && (r.status === HIST_OPENED || r.status === HIST_PRINT) && !_histSkip.has(r.bkg)
+  && (!docs || docs.some(o => o && o.hist === r)));
+// 聞くことがあれば窓を出して true（呼び出し側はそこで止まり、答え終わると go が呼ばれる）。docs = この動作で消える箱だけを対象にする時
+function histAskLeave(go, docs){
+  const rows = histUnsent(docs);
+  if(!rows.length) return false;
+  _histLeave = { rows, go };
+  histLeavePaint();
+  return true;
+}
+function histLeavePaint(){
+  const st = _histLeave;
+  if(!st) return;
+  st.rows = st.rows.filter(r => r.status !== HIST_SENT && !_histSkip.has(r.bkg));
+  if(!st.rows.length){ histLeaveBack(); st.go(); return; }
+  let ov = document.getElementById('histLeaveOverlay');
+  if(!ov){ ov = document.createElement('div'); ov.id = 'histLeaveOverlay'; ov.className = 'ce-overlay hist-leave-overlay'; document.body.appendChild(ov); }
+  ov.hidden = false;
+  const h = escapeXmlText;
+  ov.innerHTML = `<div class="ce-box hist-leave-box" role="dialog" aria-label="送信済みの確認">
+    <h3>📠 送信済みの確認</h3>
+    ${st.rows.map(r => `<div class="hist-leave-row"><div><strong>${h(r.bkg || r.file || '')}</strong>（${h(r.to || '')}）は送信済みにしますか？</div>
+      <button class="hist-mini go" type="button" onclick="histOpenSent('${r.id}')">送信済みにする</button><button class="hist-mini no" type="button" onclick="histLeaveNo('${r.id}')">送信していない</button></div>`).join('')}
+    <div class="ce-actions"><button class="ce-cancel" type="button" onclick="histLeaveBack()">戻る</button></div>
+  </div>`;
+}
+function histLeaveNo(id){ const r = _hist.rows.get(id); if(r) _histSkip.add(r.bkg); histLeavePaint(); }
+function histLeaveBack(){ _histLeave = null; const ov = document.getElementById('histLeaveOverlay'); if(ov){ ov.hidden = true; ov.innerHTML = ''; } }
+// ページを閉じる・再読み込み：ブラウザの標準の警告（文字は変えられない）。mailto: リンクはページが変わらないので除く
+let _histMailto = 0;
+document.addEventListener('click', ev => { if(ev.target.closest?.('a[href^="mailto:"]')) _histMailto = Date.now(); }, true);
+window.addEventListener('beforeunload', ev => { if(Date.now() - _histMailto > 1000 && histUnsent().length){ ev.preventDefault(); ev.returnValue = ''; } });
+
 
 // ── 保存失敗の小さな警告（FAX・メールの画面はそのまま使える） ──
 function histWarn(message){
@@ -5924,6 +6041,7 @@ function toggleYardInfo(btn){
 
 // 一覧の港タブ・検索：既存の船社カードの絞り込み（filterPort/filterSearch）に加えてWEB申請カードも同じ条件で絞り込む
 function filterAllPort(port, btn){
+  if(histAskLeave(() => filterAllPort(port, btn))) return; // v1.62: 送信済みの確認
   filterPort(port, btn);
   _webPort = port;
   applyWebFilters();
