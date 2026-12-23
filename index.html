@@ -473,6 +473,12 @@
   #histAll{position:absolute;right:0;top:calc(100% + 4px);z-index:50;padding:9px 14px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);}
   .hist-sent-btn{background:#15803d;color:#fff;padding:9px 16px;font-size:14px;font-weight:800;border-radius:8px;margin:4px 8px 0 0;}
   .hist-sent-btn.done{background:var(--surface2);color:var(--text2);border:1px solid var(--border);cursor:default;}
+  .hist-sent-box p{font-size:13px;margin:8px 0;color:var(--text);}
+  .hist-drop{display:block;width:100%;padding:26px 14px;border:2px dashed var(--accent);border-radius:10px;background:var(--surface2);color:var(--text);font-size:15px;font-weight:800;cursor:pointer;word-break:break-all;}
+  .hist-drop small{font-size:11px;font-weight:400;color:var(--text2);}
+  .hist-drop.over,.hist-drop.has{border-style:solid;border-color:#15803d;}
+  .hist-mini{font-size:12px;font-weight:700;padding:4px 12px;margin:6px 6px 0 0;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;}
+  #histSentOk:disabled{opacity:.45;cursor:default;}
   #histWarn{position:fixed;right:16px;bottom:16px;z-index:10002;max-width:340px;background:var(--surface);color:var(--text);border:1px solid var(--warn);border-radius:10px;padding:10px 14px;font-size:12px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.35);}
   #histWarn[hidden]{display:none;}
   #histWarn .hist-warn-sub{font-size:11px;font-weight:400;color:var(--text2);margin:4px 0 8px;word-break:break-word;}
@@ -519,7 +525,7 @@
       <div class="bkg-title-area"><span class="bkg-page-title">P/O 申請</span></div>
       <div class="hist-nav">
         <a id="histMine" href="#" target="_blank" rel="noopener">📁 送信履歴</a>
-        <details id="histMenu"><summary title="ほかのフォルダ" aria-label="ほかのフォルダ">▾</summary><a id="histAll" href="#" target="_blank" rel="noopener">📂 全員の送信履歴フォルダ</a></details>
+        <details id="histMenu"><summary title="ほかのフォルダ" aria-label="ほかのフォルダ">▾</summary><a id="histAll" href="#" title="担当者別・月別に エクセル記録 と 送ったPDF" target="_blank" rel="noopener">📂 全員の送信履歴フォルダ</a></details>
       </div>
     </div>
     <div id="bkgResult"></div>
@@ -1100,7 +1106,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.60',
+  version:     '1.61',
   date:        '2026-12-24',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -2606,7 +2612,7 @@ function showFaxPrintButton(mode=''){
   }
   area.innerHTML = `<div id="faxAutoArea"></div>
     <div id="faxPrintManual">
-      <button class="btn" style="background:var(--accent);color:#fff;padding:9px 18px;font-weight:800;border-radius:6px;" onclick="printPdfForFax()">📠 FAXで送信（印刷ダイアログを開く）</button>
+      <button class="btn" style="background:var(--accent);color:#fff;padding:9px 18px;font-weight:800;border-radius:6px;" onclick="printPdfForFax()">📠 FAXで送信（印刷ダイアログを開く）</button> ${histSlotHtml(_lastFilledPdf)}
       <div style="font-size:11px;color:var(--text2);margin-top:4px;">印刷ダイアログの「プリンター」一覧から複合機のFAX項目を選んで送信してください。</div>
     </div>`;
   renderFaxAutoArea(mode);
@@ -2811,6 +2817,7 @@ async function watchDocFax(docId){
 
 function printPdfForFax(){
   if(!_lastFilledPdf){ alert('先に「P/O自動作成」でPDFを作成してください。'); return; }
+  histFaxOpened(_lastFilledPdf, {}, HIST_PRINT); // v1.61: 送信履歴
   printPdfBytes(_lastFilledPdf.bytes);
 }
 
@@ -2999,7 +3006,8 @@ async function createDraftMail(btnEl){
   try {
     // ①Graphで下書き（添付ファイル付き）を作成し、Outlookの下書きフォルダに保存（控え）
     const draft = await createMailDraft(_pendingMail.to, _pendingMail.cc, _pendingMail.subject, _pendingMail.body, _pendingMail.bytes, _pendingMail.filename);
-    histAdd({ ..._pendingMail.hist, file: _pendingMail.filename, status: HIST_DRAFT }); // v1.60: 送信履歴
+    histAdd({ ..._pendingMail.hist, file: _pendingMail.filename, status: HIST_DRAFT },
+      { bytes: _pendingMail.bytes, name: _pendingMail.filename, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); // v1.60: 送信履歴（v1.61: 添付も保存）
     // 作成したPOをPC側にも保存（控え）
     triggerDownload(_pendingMail.bytes, _pendingMail.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     // YANGMING等：搬出先・搬入先記入済PDF（社内記録用）も同時にPCへ自動保存
@@ -5193,7 +5201,7 @@ function renderTruckResult(helperOk){
            </ol>
            ${o.numbers.length ? `<button class="btn truck-fax-btn" type="button" onclick="truckSendFax(${i}, this)">📠 確認完了 → FAX画面を開く</button>` : ''}${lwBtn(o, i)}${histSlotHtml(o)}`
         : `<div class="truck-res-nohelper">${helperOk ? 'PDFを開けませんでした' : 'FAXヘルパー未接続'} — PDFを印刷してFAXしてください</div>
-           <button class="btn truck-fax-btn" type="button" onclick="printPdfBytes(_truckOutputs[${i}].bytes)">🖨️ 印刷してFAX</button>${lwBtn(o, i)}`}
+           <button class="btn truck-fax-btn" type="button" onclick="truckPrintFax(${i})">🖨️ 印刷してFAX</button>${lwBtn(o, i)}${histSlotHtml(o)}`}
       <button class="btn truck-dl-btn" type="button" onclick="triggerDownload(_truckOutputs[${i}].bytes, _truckOutputs[${i}].filename)">⬇️ PDFを再ダウンロード</button>
       <div class="truck-hint" id="truckFaxStatus${i}"></div>
     </div>`).join('')}
@@ -5213,6 +5221,13 @@ function truckFaxKeyGuard(ev){
 }
 window.addEventListener('keydown', truckFaxKeyGuard, true);
 window.addEventListener('keypress', truckFaxKeyGuard, true);
+// ヘルパーが無いPC：印刷画面から送る（v1.61〜送信履歴に記録）
+function truckPrintFax(i){
+  const o = _truckOutputs[i];
+  if(!o) return;
+  histFaxOpened(o, {}, HIST_PRINT);
+  printPdfBytes(o.bytes);
+}
 async function truckSendFax(i, btnEl){
   const o = _truckOutputs[i];
   if(!o || !o.docId) return;
@@ -5241,16 +5256,18 @@ async function truckSendFax(i, btnEl){
 // ════════════════════════════════════════════
 // v1.60: 送信履歴（だれが・いつ・どのBKGのFAX／メールを処理したかをSharePointに記録）
 // 保存先: PO_BASE_PATH/送信履歴/{担当者名}/送信履歴_{YYYY-MM}.xlsx（担当者ごと・月ごと、最新が下）
+// 送ったPDF: 送信履歴/{担当者名}/{YYYY-MM}/{ファイル名}（同じ名前があれば _2, _3 …。v1.61）
 // ・書くのはこのフォルダの中だけ。記録に失敗してもFAX・メールの流れは止めない（右下に小さく警告＋もう一度保存）
 // ・行は「行ID」で探す（ある行は 状態・送信確認時刻・宛先 だけ更新、無ければ下に追加）→ 何度やり直しても重複しない
 // ・同時の変更は eTag（If-Match／新規は If-None-Match）で検知し、読み直してやり直す
 // ════════════════════════════════════════════
 const HIST_DIR = '送信履歴', HIST_SHEET = '送信履歴';
-const HIST_OPENED = 'FAX画面を開いた', HIST_SENT = '送信済み', HIST_DRAFT = 'メール下書き作成';
+const HIST_OPENED = 'FAX画面を開いた', HIST_PRINT = '印刷画面を開いた', HIST_SENT = '送信済み', HIST_DRAFT = 'メール下書き作成';
 const HIST_COLS = [['at','日時',19],['staff','担当者',14],['kind','種類',18],['port','港',9],['carrier','船社',16],['bkg','BKG',20],['inv','INV',18],
-  ['to','宛先',26],['dest','FAX番号/メール宛先',34],['qty','本数',7],['packer','パッカー',24],['file','ファイル名',30],['status','状態',20],['sentAt','送信確認時刻',19],['id','行ID',38]];
-const HIST_UPDATE_KEYS = ['to', 'dest', 'status', 'sentAt']; // 既にある行で書き換える列
-const _hist = { dirty: new Map(), rows: new Map(), busy: false, staff: '', seq: 0 };
+  ['to','宛先',26],['dest','FAX番号/メール宛先',34],['qty','本数',7],['packer','パッカー',24],['file','ファイル名',30],['status','状態',20],['sentAt','送信確認時刻',19],['pdf','PDF',34],['fixed','修正版',9],['id','行ID',38]];
+const HIST_NEW_KEYS = ['pdf', 'fixed']; // v1.61で増えた列（v1.60のファイルには見出しごと足す。空の時は書かない）
+const HIST_UPDATE_KEYS = ['to', 'dest', 'status', 'sentAt', ...HIST_NEW_KEYS]; // 既にある行で書き換える列
+const _hist = { dirty: new Map(), uploads: new Map(), folders: new Set(), rows: new Map(), busy: false, staff: '', seq: 0 };
 
 const histItemUrl = rel => `${GRAPH_API}/drives/${SP_DRIVE_ID}/root:/${encodeSpPath(rel ? `${PO_BASE_PATH}/${rel}` : PO_BASE_PATH)}`;
 async function histReq(url, opts={}){
@@ -5259,7 +5276,7 @@ async function histReq(url, opts={}){
   return graphFetch(url, { cache: 'no-store', ...opts, headers: { 'Authorization': 'Bearer ' + token, ...(opts.headers || {}) } });
 }
 async function histError(res){
-  if(res.status === 423) return new Error('履歴ファイルがExcelで開かれています。閉じてからもう一度保存してください');
+  if(res.status === 423) return new Error('ファイルが開かれているため保存できません。Excel等で開いている場合は閉じてから、もう一度保存してください');
   if(res.status === 403) return new Error('SharePointへの書き込み権限がありません（403）');
   const e = await res.json().catch(() => ({}));
   return new Error(`Graph API ${res.status}: ${e?.error?.message || res.statusText}`);
@@ -5280,11 +5297,13 @@ function histNow(){
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 // 1行追加（保存は裏で行い、待たない）。戻り値の行は後で状態を変えられる
-function histAdd(data){
+// file: 一緒に保存するファイル { bytes, name, mime }（行を書いた後にアップロードし、リンクを行に足す）
+function histAdd(data, file){
   try {
     const at = histNow();
     const row = { sentAt: '', ...data, id: crypto.randomUUID(), at, month: at.slice(0, 7), rev: 0 };
     _hist.rows.set(row.id, row);
+    if(file && file.bytes) _hist.uploads.set(row.id, { row, ...file });
     histSave(row);
     return row;
   } catch(e) { console.warn('送信履歴:', e); return null; }
@@ -5294,21 +5313,80 @@ function histSave(row){
   _hist.dirty.set(row.id, row);
   histFlush();
 }
+// 先に行を書き、その後でPDFをアップロードしてリンクを足す（PDFが失敗しても行は残る）
 async function histFlush(){
   if(_hist.busy) return;
   _hist.busy = true;
+  let err = null;
+  const failed = new Set();
   try {
-    while(_hist.dirty.size){
-      const all = [..._hist.dirty.values()], month = all[0].month;
-      const batch = all.filter(r => r.month === month).map(row => ({ row, snap: { ...row } }));
-      await histWrite(month, batch.map(b => b.snap));
-      batch.forEach(b => { if(b.row.rev === b.snap.rev) _hist.dirty.delete(b.row.id); }); // 保存中に変わった行はもう一度書く
+    for(;;){
+      if(_hist.dirty.size){
+        const all = [..._hist.dirty.values()], month = all[0].month;
+        const batch = all.filter(r => r.month === month).map(row => ({ row, snap: { ...row } }));
+        await histWrite(month, batch.map(b => b.snap));
+        batch.forEach(b => { if(b.row.rev === b.snap.rev) _hist.dirty.delete(b.row.id); }); // 保存中に変わった行はもう一度書く
+        continue;
+      }
+      const job = [..._hist.uploads.values()].find(j => !failed.has(j));
+      if(!job) break;
+      try {
+        await histUpload(job);
+        if(_hist.uploads.get(job.row.id) === job) _hist.uploads.delete(job.row.id); // 途中で修正版に差し替わった時は続けて上書きする
+        job.row.rev++;
+        _hist.dirty.set(job.row.id, job.row);
+      } catch(e) { failed.add(job); err = new Error(`PDF（${job.name}）: ${e.message}`); }
     }
-    histWarn('');
-  } catch(e) {
-    console.warn('送信履歴を保存できませんでした:', e.message);
-    histWarn(e.message || String(e));
-  } finally { _hist.busy = false; }
+  } catch(e) { err = e; }
+  finally { _hist.busy = false; }
+  if(err) console.warn('送信履歴を保存できませんでした:', err.message);
+  histWarn(err ? err.message || String(err) : '');
+}
+// PDFを 送信履歴/担当者名/YYYY-MM/ に保存。一度保存した行の差し替え（修正版）は同じ場所に上書き
+async function histUpload(job){
+  const row = job.row;
+  let item, path = row.pdfPath;
+  if(path) item = await histPutFile(path, job, true);
+  else {
+    const dir = `${HIST_DIR}/${await histStaffName()}/${row.month}`;
+    if(!_hist.folders.has(dir)){ await histEnsureFolder(dir); _hist.folders.add(dir); }
+    const name = String(job.name || 'PDF.pdf').replace(/["*:<>?\/\\|]/g, '_');
+    const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
+    for(let n = 1; !item; n++){
+      if(n > 200) throw new Error('同じ名前のファイルが多すぎます');
+      path = `${dir}/${n > 1 ? `${stem}_${n}` : stem}${ext}`;
+      const has = await histReq(histItemUrl(path));
+      if(has.ok) continue;
+      if(has.status !== 404) throw await histError(has);
+      item = await histPutFile(path, job, false); // null = その間に同じ名前ができた → 次の番号
+    }
+    row.pdfPath = path;
+  }
+  row.pdf = '📄 ' + path.split('/').pop();
+  row.pdfUrl = item.webUrl || spFileWebUrl(path);
+  if(job.fixed) row.fixed = '修正版';
+}
+const HIST_SIMPLE_MAX = 4 * 1024 * 1024, HIST_CHUNK = 16 * 320 * 1024; // 4MBまでは1回のPUT、超えたら分割（320KBの倍数）
+async function histPutFile(path, job, overwrite){
+  const url = histItemUrl(path), u8 = job.bytes instanceof Uint8Array ? job.bytes : new Uint8Array(job.bytes);
+  let res;
+  if(u8.length <= HIST_SIMPLE_MAX){
+    res = await histReq(url + ':/content', { method: 'PUT', body: u8, headers: { 'Content-Type': job.mime || 'application/pdf', ...(overwrite ? {} : { 'If-None-Match': '*' }) } });
+  } else {
+    res = await histReq(url + ':/createUploadSession', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': overwrite ? 'replace' : 'fail' } }) });
+    if(res.ok){
+      const { uploadUrl } = await res.json(); // このURLは認証済み（Authorization は付けない）
+      for(let from = 0; from < u8.length; from += HIST_CHUNK){
+        const to = Math.min(from + HIST_CHUNK, u8.length);
+        res = await graphFetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${from}-${to - 1}/${u8.length}` }, body: u8.subarray(from, to) });
+        if(!res.ok) break;
+      }
+    }
+  }
+  if(!overwrite && [409, 412].includes(res.status)) return null;
+  if(!res.ok) throw await histError(res);
+  return res.json();
 }
 async function histWrite(month, rows){
   const staff = await histStaffName();
@@ -5361,15 +5439,15 @@ function histNewBook(){
   z.file('xl/workbook.xml', `${head}<workbook xmlns="${NS}" xmlns:r="${REL}"><sheets><sheet name="${HIST_SHEET}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
   z.file('xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL}/styles" Target="styles.xml"/></Relationships>`);
   z.file('xl/styles.xml', `${head}<styleSheet xmlns="${NS}"><fonts count="3"><font><sz val="11"/><name val="Yu Gothic"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Yu Gothic"/></font><font><sz val="9"/><color rgb="FF888888"/><name val="Yu Gothic"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1A56C4"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
-  z.file('xl/worksheets/sheet1.xml', `${head}<worksheet xmlns="${NS}"><dimension ref="A1:${pw}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${HIST_COLS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[2]}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1">${HIST_COLS.map((c, i) => histTextCell(histColName(i) + '1', c[1], ' s="1"')).join('')}${histTextCell(pw + '1', LEENAI_MAIL_FOOTER, ' s="2"')}</row></sheetData><autoFilter ref="A1:${last}1"/></worksheet>`);
+  z.file('xl/worksheets/sheet1.xml', `${head}<worksheet xmlns="${NS}" xmlns:r="${REL}"><dimension ref="A1:${pw}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${HIST_COLS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[2]}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1">${HIST_COLS.map((c, i) => histTextCell(histColName(i) + '1', c[1], ' s="1"')).join('')}${histTextCell(pw + '1', LEENAI_MAIL_FOOTER, ' s="2"')}</row></sheetData><autoFilter ref="A1:${last}1"/></worksheet>`);
   return z;
 }
 // 既にある行の1セルを書き換える（xlsxPutCell は行の中に「$&」等があると置換文字として解釈されるため、位置で切ってつなぐ）
-function histSetCell(xml, col, no, v){
+function histSetCell(xml, col, no, v, newStyle=''){
   const rm = xml.match(new RegExp(`<row\\b[^>]*?\\br="${no}"[^>]*>[\\s\\S]*?</row>`));
   if(!rm) throw new Error(`履歴ファイルの ${no} 行目を読めませんでした`);
   const row = rm[0];
-  let from = row.length - '</row>'.length, to = from, style = '';
+  let from = row.length - '</row>'.length, to = from, style = newStyle;
   for(const c of row.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>[\s\S]*?<\/c>)/g)){
     const d = xlsxColIdx(c[1]) - xlsxColIdx(col);
     if(d < 0) continue;
@@ -5388,19 +5466,29 @@ async function histPutRows(zip, rows){
   const headNo = Object.keys(cells).find(no => Object.values(cells[no]).some(c => c.text === '行ID'));
   const colOf = {};
   if(headNo) Object.entries(cells[headNo]).forEach(([col, c]) => { const d = HIST_COLS.find(x => x[1] === c.text); if(d && !colOf[d[0]]) colOf[d[0]] = col; });
-  const lost = HIST_COLS.filter(c => !colOf[c[0]]).map(c => c[1]);
+  const lost = HIST_COLS.filter(c => !colOf[c[0]] && !HIST_NEW_KEYS.includes(c[0])).map(c => c[1]);
   if(lost.length) throw new Error(`履歴ファイルの見出しが変わっています（${lost.join('・')}）`);
+  HIST_NEW_KEYS.filter(k => !colOf[k]).forEach(k => { // v1.60で作ったファイル：行ID の右の空いている列に見出しを足す
+    let i = xlsxColIdx(colOf.id) + 1;
+    while(Object.values(cells).some(r => r[histColName(i)]?.text) || Object.values(colOf).includes(histColName(i))) i++;
+    colOf[k] = histColName(i);
+    const hs = (xml.match(new RegExp(`<c r="${colOf.id}${headNo}"[^>]*?\\b(s="\\d+")`)) || [])[1];
+    xml = histSetCell(xml, colOf[k], headNo, HIST_COLS.find(c => c[0] === k)[1], hs);
+  });
   const rowOf = {};
   Object.entries(cells).forEach(([no, r]) => { const v = r[colOf.id]?.text; if(v) rowOf[v] = no; });
   let lastNo = Math.max(...[...xml.matchAll(/<row\b[^>]*?\br="(\d+)"/g)].map(m => +m[1]));
   let added = '';
+  const links = []; // [セル, URL]
   rows.forEach(r => {
     const no = rowOf[r.id];
     if(no){
-      HIST_UPDATE_KEYS.forEach(k => { xml = histSetCell(xml, colOf[k], no, r[k]); });
+      HIST_UPDATE_KEYS.filter(k => r[k] || !HIST_NEW_KEYS.includes(k)).forEach(k => { xml = histSetCell(xml, colOf[k], no, r[k]); });
+      if(r.pdfUrl) links.push([colOf.pdf + no, r.pdfUrl]);
       return;
     }
     lastNo++;
+    if(r.pdfUrl) links.push([colOf.pdf + lastNo, r.pdfUrl]);
     added += `<row r="${lastNo}">` + HIST_COLS.map(c => [colOf[c[0]], r[c[0]]]).filter(([, v]) => v !== '' && v != null)
       .sort((a, b) => xlsxColIdx(a[0]) - xlsxColIdx(b[0]))
       .map(([col, v]) => typeof v === 'number' ? `<c r="${col}${lastNo}"><v>${v}</v></c>` : histTextCell(col + lastNo, v)).join('') + '</row>';
@@ -5411,7 +5499,35 @@ async function histPutRows(zip, rows){
     xml = xml.slice(0, at) + added + xml.slice(at);
     xml = xml.replace(/(<(?:dimension|autoFilter)\b[^>]*?\bref="[A-Z]+\d+:[A-Z]+)(\d+)"/g, (all, a, n) => +n < lastNo ? `${a}${lastNo}"` : all);
   }
+  if(links.length) xml = await histSetHyperlinks(zip, path, xml, links);
   zip.file(path, xml);
+}
+// セルにリンクを付ける（HYPERLINK関数は255文字までなので、シートのリンク情報に書く）。同じセルの前のリンクは置き換える
+async function histSetHyperlinks(zip, sheetPath, xml, links){
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const relPath = sheetPath.replace(/([^/]+)$/, '_rels/$1.rels'), f = zip.file(relPath);
+  let rels = f ? await f.async('string') : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+  rels = rels.replace(/<Relationships\b([^>]*)\/>/, '<Relationships$1></Relationships>');
+  const used = new Set([...rels.matchAll(/\bId="([^"]+)"/g)].map(m => m[1]));
+  let n = 1, tags = '', relTags = '';
+  links.forEach(([ref, url]) => {
+    xml = xml.replace(new RegExp(`<hyperlink\\b[^>]*?\\bref="${ref}"[^>]*?(?:/>|>[\\s\\S]*?</hyperlink>)`), '');
+    while(used.has('rIdH' + n)) n++;
+    const id = 'rIdH' + n; used.add(id);
+    tags += `<hyperlink xmlns:r="${REL}" ref="${ref}" r:id="${id}"/>`;
+    relTags += `<Relationship Id="${id}" Type="${REL}/hyperlink" Target="${histXml(url)}" TargetMode="External"/>`;
+  });
+  xml = xml.replace(/<hyperlinks\b[^>]*(?:\/>|>\s*<\/hyperlinks>)/, '');
+  let at = xml.indexOf('</hyperlinks>');
+  if(at < 0){ // 並び順の決まり：hyperlinks は印刷設定・図・表などより前
+    const end = xml.indexOf('</sheetData>');
+    const m = xml.slice(end).match(/<(?:printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/);
+    at = end + m.index;
+    tags = `<hyperlinks>${tags}</hyperlinks>`;
+  }
+  const re = rels.lastIndexOf('</Relationships>');
+  zip.file(relPath, rels.slice(0, re) + relTags + rels.slice(re));
+  return xml.slice(0, at) + tags + xml.slice(at);
 }
 const histQty = v => /^\d+$/.test(String(v == null ? '' : v).trim()) ? Number(v) : (v || '');
 
@@ -5422,12 +5538,14 @@ function histAttach(o, base){
   if(o.docId) histWatchDoc(o);
 }
 // ch: 画面で直した FAX番号・宛先名。まだ送信済みでない行があれば増やさず、その行を使う（開き直し）
-function histFaxOpened(o, ch={}){
+function histFaxOpened(o, ch={}, status=HIST_OPENED){
   try {
     if(!o || !o.histBase) return;
+    ch = { ...ch, status };
     if(o.hist && o.hist.status !== HIST_SENT){
       if(Object.keys(ch).some(k => o.hist[k] !== ch[k])){ Object.assign(o.hist, ch); histSave(o.hist); }
-    } else o.hist = histAdd({ ...o.histBase, ...ch, status: HIST_OPENED });
+    } else o.hist = histAdd({ ...o.histBase, ...ch, key: o.histKey, localName: String(o.savedPath || '').split(/[\\/]/).pop() },
+      { bytes: o.bytes, name: o.histBase.file, mime: 'application/pdf' }); // v1.61: サイトが作ったPDFも保存
     histPaint(o);
   } catch(e) { console.warn('送信履歴:', e); }
 }
@@ -5449,19 +5567,82 @@ function histBtnHtml(row){
   if(!row) return '';
   return row.status === HIST_SENT
     ? '<button class="btn hist-sent-btn done" type="button" disabled>送信済み ✓</button>'
-    : `<button class="btn hist-sent-btn" type="button" onclick="histMarkSent('${row.id}', this)" title="FAXを送信したら押してください（送信履歴に記録）">✅ 送信しました</button>`;
+    : `<button class="btn hist-sent-btn" type="button" onclick="histOpenSent('${row.id}')" title="FAXを送信したら押してください（送信履歴に記録）">✅ 送信しました</button>`;
 }
+// 同じPDFの置き場所が2つある時（ツールの箱と印刷ボタンの横）は、先頭の1か所だけに出す
 function histPaint(o){
-  const el = document.querySelector(`[data-hist-key="${o.histKey}"]`);
-  if(el) el.innerHTML = histBtnHtml(o.hist);
+  document.querySelectorAll(`[data-hist-key="${o.histKey}"]`).forEach((el, i) => { el.innerHTML = i ? '' : histBtnHtml(o.hist); });
 }
-function histMarkSent(id, btnEl){
+// file: Foxit等で修正したPDF（あれば保存済みのPDFをこのファイルで上書きし「修正版」と記録）
+function histMarkSent(id, file){
   const row = _hist.rows.get(id);
   if(!row || row.status === HIST_SENT) return;
   row.status = HIST_SENT; row.sentAt = histNow();
+  if(file) _hist.uploads.set(id, { row, bytes: file.bytes, name: row.file, mime: 'application/pdf', fixed: true });
   histSave(row);
-  const slot = btnEl && btnEl.closest('.hist-slot');
-  if(slot) slot.innerHTML = histBtnHtml(row);
+  if(row.key) histPaint({ histKey: row.key, hist: row });
+}
+// ── 「✅ 送信しました」の小さな窓（修正したPDFがあればドラッグ） ──
+let _histSent = null; // { id, file: {bytes, name}, wait: 名前が違うため確認中のファイル, seq }
+function histOpenSent(id){
+  const row = _hist.rows.get(id);
+  if(!row || row.status === HIST_SENT) return;
+  _histSent = { id, file: null, wait: null, seq: 0 };
+  let ov = document.getElementById('histSentOverlay');
+  if(!ov){
+    ov = document.createElement('div'); ov.id = 'histSentOverlay'; ov.className = 'ce-overlay lw-overlay';
+    // 枠の外に落としてもブラウザがPDFを開いてページが消えないよう、窓全体で受ける
+    ov.addEventListener('dragover', ev => { ev.preventDefault(); document.getElementById('histDrop')?.classList.add('over'); });
+    ov.addEventListener('dragleave', ev => { if(!ov.contains(ev.relatedTarget)) document.getElementById('histDrop')?.classList.remove('over'); });
+    ov.addEventListener('drop', ev => { ev.preventDefault(); document.getElementById('histDrop')?.classList.remove('over'); histPickFile(ev.dataTransfer?.files); });
+    document.body.appendChild(ov);
+  }
+  ov.hidden = false;
+  ov.innerHTML = `<div class="ce-box hist-sent-box" role="dialog" aria-label="送信しました">
+    <h3>✅ 送信しました</h3>
+    <div class="ce-sub">${escapeXmlText(row.file || '')}</div>
+    <p>Foxit で修正した PDF があれば、ここにドラッグしてください（なければ そのまま「送信済みにする」）</p>
+    <button type="button" id="histDrop" class="hist-drop" onclick="document.getElementById('histFile').click()">📄 ここに PDF をドラッグ<br><small>クリックしてファイルを選ぶこともできます</small></button>
+    <input type="file" id="histFile" accept="application/pdf,.pdf" hidden onchange="histPickFile(this.files); this.value='';">
+    <div class="ce-msg" id="histSentMsg"></div>
+    <div class="ce-actions">
+      <button class="ce-cancel" type="button" onclick="histCloseSent()">キャンセル</button>
+      <button class="ce-save" type="button" id="histSentOk" onclick="histConfirmSent()">送信済みにする</button>
+    </div>
+  </div>`;
+}
+function histCloseSent(){ _histSent = null; const ov = document.getElementById('histSentOverlay'); if(ov){ ov.hidden = true; ov.innerHTML = ''; } }
+async function histPickFile(list){
+  const st = _histSent, files = [...(list || [])];
+  if(!st || !files.length) return;
+  const seq = ++st.seq, f = files[0];
+  const bad = t => { st.wait = null; histSentShow(t); };
+  if(files.length > 1) return bad('PDF は1つだけ入れてください');
+  let bytes;
+  try { bytes = new Uint8Array(await f.arrayBuffer()); } catch(e) { if(_histSent === st && seq === st.seq) bad('ファイルを読めませんでした'); return; }
+  if(_histSent !== st || seq !== st.seq) return; // 読んでいる間に窓を閉じた・別のファイルを入れた
+  if(!String.fromCharCode(...bytes.subarray(0, 1024)).includes('%PDF-')) return bad('PDF ファイルではありません');
+  const row = _hist.rows.get(st.id), same = n => n && n.toLowerCase() === f.name.toLowerCase();
+  if(same(row.file) || same(row.localName)){ st.file = { bytes, name: f.name }; st.wait = null; }
+  else st.wait = { bytes, name: f.name };
+  histSentShow('');
+}
+function histUseFile(yes){ const st = _histSent; if(!st) return; if(yes) st.file = st.wait; st.wait = null; histSentShow(''); }
+function histSentShow(error){
+  const st = _histSent, msg = document.getElementById('histSentMsg'), drop = document.getElementById('histDrop'), row = _hist.rows.get(st.id);
+  drop.classList.toggle('has', !!st.file);
+  drop.innerHTML = st.file ? `📄 ${escapeXmlText(st.file.name)}<br><small>この PDF を修正版として保存します</small>` : '📄 ここに PDF をドラッグ<br><small>クリックしてファイルを選ぶこともできます</small>';
+  msg.className = 'ce-msg' + (error || st.wait ? ' error' : '');
+  msg.innerHTML = st.wait
+    ? `⚠️ 別のファイルのようです<br>入れたファイル：${escapeXmlText(st.wait.name)}<br>元のファイル：${escapeXmlText(row.file || '')}<br><button type="button" class="hist-mini" onclick="histUseFile(true)">このファイルを使う</button><button type="button" class="hist-mini" onclick="histUseFile(false)">やめる</button>`
+    : escapeXmlText(error || '');
+  document.getElementById('histSentOk').disabled = !!st.wait; // 確認が終わるまで押せない
+}
+function histConfirmSent(){
+  const st = _histSent;
+  if(!st || st.wait) return;
+  histCloseSent();
+  histMarkSent(st.id, st.file);
 }
 
 // ── 保存失敗の小さな警告（FAX・メールの画面はそのまま使える） ──
@@ -5470,7 +5651,7 @@ function histWarn(message){
   if(!message){ if(el) el.hidden = true; return; }
   if(!el){ el = document.createElement('div'); el.id = 'histWarn'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   el.hidden = false;
-  el.innerHTML = `<div>⚠️ 送信履歴を保存できませんでした（${_hist.dirty.size}件）</div>
+  el.innerHTML = `<div>⚠️ 送信履歴を保存できませんでした（${new Set([..._hist.dirty.keys(), ..._hist.uploads.keys()]).size}件）</div>
     <div class="hist-warn-sub">${escapeXmlText(message)}<br>FAX・メールには影響ありません。このページを閉じると記録されません。</div>
     <button type="button" onclick="histRetry(this)">🔁 もう一度保存</button><button type="button" onclick="histWarn('')">閉じる</button>`;
 }
@@ -5481,7 +5662,7 @@ function histSetLinks(staff){
   const mine = document.getElementById('histMine'), all = document.getElementById('histAll');
   const root = staff === null ? spFolderWebUrl('').replace(/%2F$/, '') : spFolderWebUrl(HIST_DIR); // null = 送信履歴フォルダもまだ無い
   if(all) all.href = root;
-  if(mine){ mine.href = staff ? spFolderWebUrl(`${HIST_DIR}/${staff}`) : root; mine.title = staff ? `${staff} の送信履歴フォルダを開く` : '送信履歴フォルダを開く（自分のフォルダは最初の記録で作られます）'; }
+  if(mine){ mine.href = staff ? spFolderWebUrl(`${HIST_DIR}/${staff}`) : root; mine.title = (staff ? `${staff} の送信履歴フォルダを開く` : '送信履歴フォルダを開く（自分のフォルダは最初の記録で作られます）') + '\n担当者別・月別に エクセル記録 と 送ったPDF'; }
 }
 async function histInitLinks(){
   histSetLinks('');
