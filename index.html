@@ -1128,7 +1128,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.65',
+  version:     '1.66',
   date:        '2026-12-24',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -5493,6 +5493,7 @@ async function truckSendFax(i, btnEl){
 // v1.60: 送信履歴（だれが・いつ・どのBKGのFAX／メールを処理したかをSharePointに記録）
 // 保存先: PO_BASE_PATH/送信履歴/{担当者名}/送信履歴_{YYYY-MM}.xlsx（担当者ごと・月ごと、最新が下）
 // 送ったPDF: 送信履歴/{担当者名}/{YYYY-MM}/{ファイル名}（同じ名前があれば _2, _3 …。v1.61）
+//   v1.66〜 PDFの名前 = {元の名前}_{状態}_{YYYY-MM-DD}_{HHMM}.pdf。状態が変わるたびに同じファイルの名前だけを変える（中身・場所はそのまま）
 // ・書くのはこのフォルダの中だけ。記録に失敗してもFAX・メールの流れは止めない（右下に小さく警告＋もう一度保存）
 // ・行は「行ID」で探す（ある行は 状態・送信確認時刻・宛先 だけ更新、無ければ下に追加）→ 何度やり直しても重複しない
 // ・同時の変更は eTag（If-Match／新規は If-None-Match）で検知し、読み直してやり直す
@@ -5550,7 +5551,7 @@ function histSave(row){
   _hist.dirty.set(row.id, row);
   histFlush();
 }
-// 先に行を書き、その後でPDFをアップロードしてリンクを足す（PDFが失敗しても行は残る）
+// 先に行を書き、その後でPDFをアップロード・名前の変更をしてリンクを直す（PDFが失敗しても行は残る）
 async function histFlush(){
   if(_hist.busy) return;
   _hist.busy = true;
@@ -5566,7 +5567,16 @@ async function histFlush(){
         continue;
       }
       const job = [..._hist.uploads.values()].find(j => !failed.has(j));
-      if(!job) break;
+      if(!job){
+        const row = [..._hist.rows.values()].find(x => histNeedsRename(x) && !failed.has(x)); // v1.66: PDFの名前を今の状態に合わせる
+        if(!row) break;
+        try {
+          await histRename(row);
+          row.rev++;
+          _hist.dirty.set(row.id, row); // 新しい名前・リンクを行に書く
+        } catch(e) { failed.add(row); err = new Error(`PDFの名前（${row.file || ''}）: ${e.message}`); }
+        continue;
+      }
       try {
         await histUpload(job);
         if(_hist.uploads.get(job.row.id) === job) _hist.uploads.delete(job.row.id); // 途中で修正版に差し替わった時は続けて上書きする
@@ -5579,38 +5589,84 @@ async function histFlush(){
   if(err) console.warn('送信履歴を保存できませんでした:', err.message);
   histWarn(err ? err.message || String(err) : '');
 }
-// PDFを 送信履歴/担当者名/YYYY-MM/ に保存。一度保存した行の差し替え（修正版）は同じ場所に上書き
+// v1.66: 状態と時刻を付けたPDFの名前。時刻は送信確認時刻、無ければ日時（どちらも履歴の行と同じ値）。PDF以外（P/Oメールの添付 xlsx）はそのまま
+const histSplitExt = name => { const dot = name.lastIndexOf('.'); return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']; };
+function histPdfName(row, base){
+  const [stem, ext] = histSplitExt(base);
+  if(ext.toLowerCase() !== '.pdf') return base;
+  const t = row.sentAt || row.at || '';
+  return `${stem}_${row.status || ''}_${t.slice(0, 10)}_${t.slice(11, 16).replace(':', '')}`.replace(/["*:<>?\/\\|#%]/g, '_') + ext;
+}
+// 保存済みのPDFの名前が今の状態と違う行
+const histNeedsRename = row => !!row.pdfId && histPdfName(row, row.pdfBase) !== row.pdfNamed;
+const histItemIdUrl = id => `${GRAPH_API}/drives/${SP_DRIVE_ID}/items/${id}`;
+// フォルダの中で空いている名前（あれば _2, _3 …）を探して use(パス) を呼ぶ。use が null を返したら（その間に同じ名前ができた）次の番号
+// ownId: 自分のファイルのID。その名前が既に自分のものなら、そのまま使う
+async function histFreePath(dir, name, use, ownId){
+  const [stem, ext] = histSplitExt(name);
+  for(let n = 1; n <= 200; n++){
+    const path = `${dir}/${n > 1 ? `${stem}_${n}` : stem}${ext}`;
+    const has = await histReq(histItemUrl(path));
+    if(has.ok){
+      if(!ownId) continue;
+      const own = await has.json();
+      if(own.id === ownId) return { path, item: own };
+      continue;
+    }
+    if(has.status !== 404) throw await histError(has);
+    const item = await use(path);
+    if(item) return { path, item };
+  }
+  throw new Error('同じ名前のファイルが多すぎます');
+}
+function histSetPdf(row, path, item, named){
+  row.pdfPath = path; row.pdfNamed = named; row.pdfId = item.id || row.pdfId || '';
+  row.pdf = '📄 ' + path.split('/').pop();
+  // 名前を変えた直後の応答が前のURLのままの時は、新しい名前から作る
+  let url = ''; try { url = decodeURIComponent(item.webUrl || ''); } catch(e) {}
+  row.pdfUrl = url.split('?')[0].endsWith('/' + path.split('/').pop()) ? item.webUrl : spFileWebUrl(path);
+}
+// PDFを 送信履歴/担当者名/YYYY-MM/ に保存。一度保存した行の差し替え（修正版）は同じファイル（item id）に上書き
 async function histUpload(job){
   const row = job.row;
-  let item, path = row.pdfPath;
-  if(path) item = await histPutFile(path, job, true);
-  else {
+  let item = null;
+  if(row.pdfId){
+    item = await histPutFile(histItemIdUrl(row.pdfId), job, true);
+    if(item) row.pdfId = item.id || row.pdfId;
+    else row.pdfId = ''; // 人が消した → 新しく保存する
+  }
+  if(!item){
     const dir = `${HIST_DIR}/${await histStaffName()}/${row.month}`;
     if(!_hist.folders.has(dir)){ await histEnsureFolder(dir); _hist.folders.add(dir); }
-    const name = String(job.name || 'PDF.pdf').replace(/["*:<>?\/\\|]/g, '_');
-    const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
-    for(let n = 1; !item; n++){
-      if(n > 200) throw new Error('同じ名前のファイルが多すぎます');
-      path = `${dir}/${n > 1 ? `${stem}_${n}` : stem}${ext}`;
-      const has = await histReq(histItemUrl(path));
-      if(has.ok) continue;
-      if(has.status !== 404) throw await histError(has);
-      item = await histPutFile(path, job, false); // null = その間に同じ名前ができた → 次の番号
-    }
-    row.pdfPath = path;
+    row.pdfBase = String(job.name || 'PDF.pdf').replace(/["*:<>?\/\\|]/g, '_');
+    const name = histPdfName(row, row.pdfBase); // 保存している間に状態が変わったら、この後で名前を直す
+    const got = await histFreePath(dir, name, path => histPutFile(histItemUrl(path) + ':', job, false));
+    histSetPdf(row, got.path, got.item, name);
   }
-  row.pdf = '📄 ' + path.split('/').pop();
-  row.pdfUrl = item.webUrl || spFileWebUrl(path);
   if(job.fixed) row.fixed = '修正版';
 }
+// 状態が変わった行：保存済みのPDFの名前だけを変える（新しいファイルは作らない）
+async function histRename(row){
+  const name = histPdfName(row, row.pdfBase), dir = row.pdfPath.slice(0, row.pdfPath.lastIndexOf('/'));
+  // 同じ名前のファイルを上書きしないよう、空いている名前を確かめてから変える（念のため fail も指定）
+  const got = await histFreePath(dir, name, async path => {
+    const res = await histReq(`${histItemIdUrl(row.pdfId)}?@microsoft.graph.conflictBehavior=fail`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: path.split('/').pop() }) });
+    if([409, 412].includes(res.status)) return null;
+    if(res.status === 404){ row.pdfId = ''; throw new Error('保存したPDFが見つかりません（移動・削除）。名前は変えられませんでした'); }
+    if(!res.ok) throw await histError(res);
+    return res.json();
+  }, row.pdfId);
+  histSetPdf(row, got.path, got.item, name);
+}
 const HIST_SIMPLE_MAX = 4 * 1024 * 1024, HIST_CHUNK = 16 * 320 * 1024; // 4MBまでは1回のPUT、超えたら分割（320KBの倍数）
-async function histPutFile(path, job, overwrite){
-  const url = histItemUrl(path), u8 = job.bytes instanceof Uint8Array ? job.bytes : new Uint8Array(job.bytes);
+// url: 「…root:/パス:」または「…items/ID」。上書きする相手が無くなっていたら null
+async function histPutFile(url, job, overwrite){
+  const u8 = job.bytes instanceof Uint8Array ? job.bytes : new Uint8Array(job.bytes);
   let res;
   if(u8.length <= HIST_SIMPLE_MAX){
-    res = await histReq(url + ':/content', { method: 'PUT', body: u8, headers: { 'Content-Type': job.mime || 'application/pdf', ...(overwrite ? {} : { 'If-None-Match': '*' }) } });
+    res = await histReq(url + '/content', { method: 'PUT', body: u8, headers: { 'Content-Type': job.mime || 'application/pdf', ...(overwrite ? {} : { 'If-None-Match': '*' }) } });
   } else {
-    res = await histReq(url + ':/createUploadSession', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    res = await histReq(url + '/createUploadSession', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': overwrite ? 'replace' : 'fail' } }) });
     if(res.ok){
       const { uploadUrl } = await res.json(); // このURLは認証済み（Authorization は付けない）
@@ -5621,7 +5677,7 @@ async function histPutFile(path, job, overwrite){
       }
     }
   }
-  if(!overwrite && [409, 412].includes(res.status)) return null;
+  if(overwrite ? res.status === 404 : [409, 412].includes(res.status)) return null;
   if(!res.ok) throw await histError(res);
   return res.json();
 }
@@ -5946,7 +6002,7 @@ function histLeaveBack(){ _histLeave = null; const ov = document.getElementById(
 // ページを閉じる・再読み込み：ブラウザの標準の警告（文字は変えられない）。mailto: リンクはページが変わらないので除く
 let _histMailto = 0;
 document.addEventListener('click', ev => { if(ev.target.closest?.('a[href^="mailto:"]')) _histMailto = Date.now(); }, true);
-const histPending = () => _hist.busy || _hist.dirty.size > 0 || _hist.uploads.size > 0; // 行・PDFの保存中、または失敗して残っている
+const histPending = () => _hist.busy || _hist.dirty.size > 0 || _hist.uploads.size > 0 || [..._hist.rows.values()].some(histNeedsRename); // 行・PDFの保存中、または失敗して残っている
 window.addEventListener('beforeunload', ev => { if(Date.now() - _histMailto > 1000 && (histUnsent().length || histPending())){ ev.preventDefault(); ev.returnValue = ''; } });
 
 
@@ -5956,7 +6012,7 @@ function histWarn(message){
   if(!message){ if(el) el.hidden = true; return; }
   if(!el){ el = document.createElement('div'); el.id = 'histWarn'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   el.hidden = false;
-  el.innerHTML = `<div>⚠️ 送信履歴を保存できませんでした（${new Set([..._hist.dirty.keys(), ..._hist.uploads.keys()]).size}件）</div>
+  el.innerHTML = `<div>⚠️ 送信履歴を保存できませんでした（${new Set([..._hist.dirty.keys(), ..._hist.uploads.keys(), ...[..._hist.rows.values()].filter(histNeedsRename).map(r => r.id)]).size || 1}件）</div>
     <div class="hist-warn-sub">${escapeXmlText(message)}<br>FAX・メールには影響ありません。このページを閉じると記録されません。</div>
     <button type="button" onclick="histRetry(this)">🔁 もう一度保存</button><button type="button" onclick="histWarn('')">閉じる</button>`;
 }
