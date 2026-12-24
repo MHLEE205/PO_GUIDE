@@ -1128,7 +1128,7 @@ function startTool(){
 LEENAI.init({
   sys:         'B-03G',
   name:        'P/O 申請ガイド',
-  version:     '1.64',
+  version:     '1.65',
   date:        '2026-12-24',
   desc:        'P/O 申請の手順と注意事項',
   onReady:     startTool,
@@ -1312,6 +1312,23 @@ async function findCarrierFiles(port, carrierKey){
 // 直近のBKG検索結果（PDF自動入力に使用）
 let lastBkgContext = null;
 let _foundFormFiles = [];
+// v1.65: 検索の番号。検索（B-06の行の選択も）ごとに1増える。遅れて届いた前の検索の結果や、作成中に検索が変わったP/Oは番号が違うので捨てる
+let _searchSeq = 0;
+// P/O作成ボタンを押した瞬間の内容（BKG・港・船社・本数…）を固定したもの。作成の最初から最後までこれだけを使う
+const poJob = () => ({ ctx: { ...lastBkgContext }, seq: _searchSeq });
+const poStale = job => job.seq !== _searchSeq;
+// 作成を中止したことを検索結果の一番上に出す（検索中の表示 → 結果 と描き直しても残す。次の検索・作成で消える）
+let _poStopNote = '';
+function poStopped(extra=''){ _poStopNote = '検索が変わったため作成を中止しました' + extra; poStopPaint(); }
+function poStopClear(){ _poStopNote = ''; poStopPaint(); }
+function poStopPaint(){
+  document.getElementById('poStopNote')?.remove();
+  const el = document.getElementById('bkgResult');
+  if(!_poStopNote || !el) return;
+  const d = document.createElement('div');
+  d.id = 'poStopNote'; d.className = 'truck-note-warn'; d.setAttribute('role', 'status'); d.textContent = '⚠️ ' + _poStopNote;
+  el.prepend(d);
+}
 let _lastFilledPdf = null; // FAX印刷用：自動入力済みPDFの直近1件
 
 // 日付文字列(YYYY-MM-DD) → {month, day}
@@ -2586,34 +2603,43 @@ function triggerDownload(bytes, filename, mimeType='application/pdf'){
   setTimeout(()=>URL.revokeObjectURL(url), 5000);
 }
 
-async function autoFillAndDownload(fileIndex, btnEl){
-  const file = _foundFormFiles[fileIndex];
+async function autoFillAndDownload(fileIndex, btnEl, job=poJob()){
+  const file = _foundFormFiles[fileIndex], c = job.ctx;
   if(!file || !lastBkgContext){ alert('先にBKG検索を行ってください。'); return; }
-  const key = fillerKey(lastBkgContext.port, lastBkgContext.carrierKey, file.name);
+  const key = fillerKey(c.port, c.carrierKey, file.name);
   const filler = PDF_FILLERS[key];
   if(!filler){ alert('この船社・フォームはまだ自動入力に対応していません。'); return; }
+  const target = currentFaxTarget(c); // 宛先・FAX番号も押した瞬間のもの
   const origLabel = btnEl.innerHTML;
   btnEl.dataset.label = btnEl.dataset.label || origLabel; // キャンセルした時に戻す
   btnEl.disabled = true; btnEl.textContent = '⏳ 処理中...';
+  const stop = extra => { poStopped(extra); btnEl.innerHTML = btnEl.dataset.label; btnEl.disabled = false; };
   try {
     const bytes  = await downloadFileBytes(file.driveId, file.id);
+    if(poStale(job)) return stop();
     assertPdfBytes(bytes);
-    const filled = await filler(bytes, lastBkgContext);
-    const filename = `PO(${lastBkgContext.bkgNo}).pdf`;
-    _lastFilledPdf = { bytes: filled, filename };
+    const filled = await filler(bytes, c);
+    if(poStale(job)) return stop();
+    const filename = `PO(${c.bkgNo}).pdf`;
+    const pdf = { bytes: filled, filename, target, seq: job.seq, btn: btnEl };
     // FAX自動入力ツール(v1.1.0以降)が接続中なら、ツールがダウンロードフォルダに保存してAcrobatで開く
     // （利用者が確認・修正・保存 →「確認完了 → FAX画面を開く」で保存済みの最終版をFAX）。未接続・失敗時は従来どおりブラウザでダウンロード
-    const pdf = _lastFilledPdf, target = currentFaxTarget(), c = lastBkgContext;
     const histBase = { kind: 'P/O FAX', port: c.port, carrier: c.carrierKey, bkg: c.bkgNo, inv: c.invoiceNo || '', to: target.name,
       dest: target.numbers.join(' / '), qty: histQty(c.containerQty), packer: '', file: filename };
-    const opened = await openPdfViaHelper(filled, filename);
-    pdf.btn = btnEl;
+    const opened = await openPdfViaHelper(pdf, c.bkgNo, job);
+    if(poStale(job)){
+      // ツールに渡した後に検索が変わった：箱は出さない。ツールの確認ウィンドウから送った時のために記録だけ見ておく
+      if(opened) histAttach(pdf, histBase);
+      return stop(opened ? `（${faxLocalName(pdf)} は開いています。送らない時は確認ウィンドウの「取消」を押してください）` : '');
+    }
+    _lastFilledPdf = pdf;
     histAttach(pdf, histBase); // v1.60: 送信履歴（FAX画面を開いた時に1行）
     if(!opened) triggerDownload(filled, filename);
     showFaxPrintButton(opened ? 'opened' : 'auto');
     btnEl.textContent = opened ? '✅ 保存してPDFを開きました' : '✅ ダウンロード完了';
     setMiniFlow(5);
   } catch(e) {
+    if(poStale(job)) return stop();
     alert('自動入力エラー: ' + e.message);
     btnEl.innerHTML = origLabel;
     btnEl.disabled = false;
@@ -2635,7 +2661,7 @@ function showFaxPrintButton(mode=''){
     resultEl.appendChild(area);
   }
   const o = _lastFilledPdf;
-  o.mode = mode; o.helper = null; o.statusId = 'faxAutoStatus'; o.target = currentFaxTarget();
+  o.mode = mode; o.helper = null; o.statusId = 'faxAutoStatus'; o.target = o.target || currentFaxTarget();
   area.innerHTML = '<div id="faxAutoArea"></div><div id="faxPrintManual"></div>';
   if(mode !== 'opened') poFaxPaint(); // ツールで開いた直後は接続確認後に描く
   renderFaxAutoArea(mode);
@@ -2662,15 +2688,15 @@ async function faxHelperFetch(path, opts={}, timeoutMs=1500){
 }
 
 // 現在のBKGの送信先FAX番号・宛先名（PO EXCEL.xlsxの連絡先 → 無ければカードのFAX No.欄）
-function currentFaxTarget(){
-  const port = (lastBkgContext?.port || '').toUpperCase();
-  const ckRaw = lastBkgContext?.carrierKey || '';
+function currentFaxTarget(ctx=lastBkgContext){
+  const port = (ctx?.port || '').toUpperCase();
+  const ckRaw = ctx?.carrierKey || '';
   const ck = ckRaw.toUpperCase().replace(/[\s\-]/g,'');
   const c = (_poContacts || {})[`${port}_${ck}`];
   let numbers = [];
   let name = c?.name || '';
   if(c?.to && !c.to.includes('@')) numbers = [c.to, isMeaningfulTo2(c.to2) ? c.to2 : ''];
-  const card = document.querySelector(`.card[data-port="${lastBkgContext?.port}"][data-carrier-key="${ckRaw}"]`);
+  const card = document.querySelector(`.card[data-port="${ctx?.port}"][data-carrier-key="${ckRaw}"]`);
   if(card){
     card.querySelectorAll('.card-row').forEach(row => {
       const k = row.querySelector('.card-key')?.textContent || '';
@@ -2690,21 +2716,21 @@ function faxHelperAtLeast(version, need){
   return true;
 }
 
-// ツールにPDFを渡してダウンロードフォルダへ保存・Acrobatで表示させる。成功時true（_lastFilledPdfにdocId等を記録）
-async function openPdfViaHelper(bytes, filename){
+// ツールにPDFを渡してダウンロードフォルダへ保存・Acrobatで表示させる。成功時true（pdf に docId 等を記録）。job の検索が変わっていれば渡さない
+async function openPdfViaHelper(pdf, bkgNo, job){
   try {
     const status = await faxHelperFetch('/status');
     if(!status?.ok || !faxHelperAtLeast(status.version, '1.1.0')) return false;
-    const target = currentFaxTarget();
+    if(poStale(job)) return false;
     const res = await faxHelperFetch('/open', {
       method:'POST', headers:{'Content-Type':'application/json'},
       // 送信先も渡し、ツールがPDFと同時に表示する確認ダイアログで使う（v1.2.0以降）
-      body: JSON.stringify({ pdf_base64: bytesToBase64(bytes), filename, fax_numbers: target.numbers,
-        recipient: `${lastBkgContext?.bkgNo || ''} ${target.name}`.trim() })
+      body: JSON.stringify({ pdf_base64: bytesToBase64(pdf.bytes), filename: pdf.filename, fax_numbers: pdf.target.numbers,
+        recipient: `${bkgNo || ''} ${pdf.target.name}`.trim() })
     }, 15000);
-    _lastFilledPdf.docId = res.doc_id;
-    _lastFilledPdf.savedPath = res.path;
-    _lastFilledPdf.openedInApp = res.opened;
+    pdf.docId = res.doc_id;
+    pdf.savedPath = res.path;
+    pdf.openedInApp = res.opened;
     return true;
   } catch(e) {
     console.warn('FAX自動入力ツールでのPDF表示に失敗（ブラウザでダウンロードします）:', e.message);
@@ -2717,7 +2743,7 @@ async function renderFaxAutoArea(mode=''){
   if(!document.getElementById('faxAutoArea') || !o) return;
   let status = null;
   try { status = await faxHelperFetch('/status'); } catch(e) { status = null; }
-  if(o !== _lastFilledPdf) return; // 確認中に新しいP/Oに切り替わった
+  if(o !== _lastFilledPdf || (o.seq !== undefined && o.seq !== _searchSeq)) return; // 確認中に新しいP/O・検索に切り替わった
   o.helper = status?.ok ? status : null;
   poFaxPaint();
   if(!o.helper) return;
@@ -2973,7 +2999,7 @@ async function watchDocFax(docId){
 
 function printPdfForFax(){
   if(!_lastFilledPdf){ alert('先に「P/O自動作成」でPDFを作成してください。'); return; }
-  _lastFilledPdf.st = null; _lastFilledPdf.faxClosed = true; // 印刷画面は閉じたことが分からないため、すぐ確認の段階へ
+  _lastFilledPdf.st = null; _lastFilledPdf.again = false; _lastFilledPdf.faxClosed = true; // 印刷画面は閉じたことが分からないため、すぐ確認の段階へ
   histFaxOpened(_lastFilledPdf, {}, HIST_PRINT); // v1.61: 送信履歴
   printPdfBytes(_lastFilledPdf.bytes);
 }
@@ -3002,11 +3028,14 @@ async function autoFillDirect(port, carrierKey, btnEl){
   const hasFolder = port in PORT_FOLDER_URLS;
   if(!hasFolder || !lastBkgContext){ alert('先にBKG検索を行ってください。'); return; }
   if(histAskLeave(() => autoFillDirect(port, carrierKey, btnEl), [_lastFilledPdf])) return; // 前のP/Oの箱が消えるため
+  const job = poJob(); // v1.65: 押した瞬間の内容を最後まで使う
+  poStopClear();
   const origLabel = btnEl.innerHTML;
   btnEl.dataset.label = origLabel; // キャンセルした時に戻す
   btnEl.disabled = true; btnEl.textContent = '⏳ 検索中...';
   try {
     const { files, allNames, folderName } = await findCarrierFiles(port, carrierKey);
+    if(poStale(job)){ poStopped(); btnEl.disabled = false; btnEl.innerHTML = origLabel; return; }
     _foundFormFiles = files;
     if(files.length === 0){
       const listMsg = allNames.length
@@ -3019,20 +3048,20 @@ async function autoFillDirect(port, carrierKey, btnEl){
     // ① PDF自動入力対応を優先して探す
     const pdfIndex = files.findIndex(f => !!PDF_FILLERS[fillerKey(port, carrierKey, f.name)]);
     if(pdfIndex !== -1){
-      await autoFillAndDownload(pdfIndex, btnEl);
+      await autoFillAndDownload(pdfIndex, btnEl, job);
       return;
     }
     // ② Excel自動入力＋メール送信対応を探す
     const xlsxDef = XLSX_FILLERS[`${port}_${carrierKey.toUpperCase()}`];
     const xlsxIndex = xlsxDef ? files.findIndex(f => f.name.toLowerCase().endsWith('.xlsx')) : -1;
     if(xlsxIndex !== -1){
-      await prepareXlsxMail(xlsxIndex, xlsxDef, btnEl);
+      await prepareXlsxMail(xlsxIndex, xlsxDef, btnEl, job);
       return;
     }
     alert('この船社・フォームはまだ自動入力に対応していません。「フォーム(空白)」から手動でダウンロードしてください。');
     btnEl.disabled = false; btnEl.innerHTML = origLabel;
   } catch(e) {
-    alert('エラー: ' + e.message);
+    if(poStale(job)) poStopped(); else alert('エラー: ' + e.message);
     btnEl.disabled = false; btnEl.innerHTML = origLabel;
   }
 }
@@ -3070,26 +3099,29 @@ function buildMailtoHref(to, extraCc){
   return `mailto:${to}?cc=${encodeURIComponent(withDefaultCc(extraCc))}`;
 }
 
-async function prepareXlsxMail(fileIndex, def, btnEl){
-  const file = _foundFormFiles[fileIndex];
+async function prepareXlsxMail(fileIndex, def, btnEl, job=poJob()){
+  const file = _foundFormFiles[fileIndex], c = job.ctx;
   const origLabel = btnEl.innerHTML;
   btnEl.textContent = '⏳ Excel編集中...';
   try {
     const bytes  = await downloadFileBytes(file.driveId, file.id);
-    const filled = await def.filler(bytes, lastBkgContext);
-    const extra  = def.extraFile ? await def.extraFile(bytes, lastBkgContext) : null;
+    if(poStale(job)) return poStopped();
+    const filled = await def.filler(bytes, c);
+    if(poStale(job)) return poStopped();
+    const extra  = def.extraFile ? await def.extraFile(bytes, c) : null;
+    if(poStale(job)) return poStopped();
     const contact = def.defKey ? ((_poContacts||{})[def.defKey]||{}) : {};
     const mailTo  = contact.to || def.mailTo || '';
     if(!mailTo){ alert(`宛先メールアドレスが未設定です。PO EXCEL.xlsx に「${def.defKey.replace('_',' / ')}」の行（宛先1）を入力してください。`); return; }
     _pendingMail = {
       to: mailTo,
       cc: withDefaultCc(contact.cc),
-      subject: def.subject ? def.subject(lastBkgContext) : `${def.subjectPrefix} ${lastBkgContext.bkgNo}`,
-      body: def.body ? def.body(lastBkgContext) : `${def.greeting ? def.greeting.join('\n') + '\n\n' : ''}お世話になっております。\n\nBOOKING# ${lastBkgContext.bkgNo}\nピックアップ希望日: ${lastBkgContext.pickupDate || '未定'}\n\nピックアップオーダーを添付にてお送りいたします。\nよろしくお願いいたします。\n\n\n${buildMailSignature()}`,
-      hist: { kind: 'P/O メール', port: lastBkgContext.port, carrier: lastBkgContext.carrierKey, bkg: lastBkgContext.bkgNo, inv: lastBkgContext.invoiceNo || '',
-        to: contact.name || lastBkgContext.carrierKey, dest: mailTo, qty: histQty(lastBkgContext.containerQty), packer: '' }, // v1.60: 送信履歴
+      subject: def.subject ? def.subject(c) : `${def.subjectPrefix} ${c.bkgNo}`,
+      body: def.body ? def.body(c) : `${def.greeting ? def.greeting.join('\n') + '\n\n' : ''}お世話になっております。\n\nBOOKING# ${c.bkgNo}\nピックアップ希望日: ${c.pickupDate || '未定'}\n\nピックアップオーダーを添付にてお送りいたします。\nよろしくお願いいたします。\n\n\n${buildMailSignature()}`,
+      hist: { kind: 'P/O メール', port: c.port, carrier: c.carrierKey, bkg: c.bkgNo, inv: c.invoiceNo || '',
+        to: contact.name || c.carrierKey, dest: mailTo, qty: histQty(c.containerQty), packer: '' }, // v1.60: 送信履歴
       bytes: filled,
-      filename: def.filename ? def.filename(lastBkgContext) : `PO(${lastBkgContext.bkgNo}).xlsx`,
+      filename: def.filename ? def.filename(c) : `PO(${c.bkgNo}).xlsx`,
       extra
     };
     showMailPreview();
@@ -3113,7 +3145,7 @@ function showMailPreview(){
     <div style="margin-top:10px;">
       <button class="btn btn-fax" onclick="downloadPendingMailAttachment()">📥 添付を確認（ダウンロード）</button>
       <button class="btn btn-primary" style="background:var(--accent2);margin-left:6px;" onclick="createDraftMail(this)">📝 メール作成</button>
-      <button class="btn" style="background:var(--surface2);color:var(--text2);margin-left:6px;" onclick="cancelPendingMail()">✖ キャンセル</button>
+      <button class="btn" style="background:var(--surface2);color:var(--text2);margin-left:6px;" id="mailCancelBtn" onclick="cancelPendingMail()">✖ キャンセル</button>
     </div>
     <div id="draftLinkArea"></div>
   </div>`;
@@ -3130,7 +3162,9 @@ function updatePendingMailField(field, value){
   _pendingMail[field] = value;
 }
 
+let _mailBusy = false; // 下書きを作成している間
 function cancelPendingMail(){
+  if(_mailBusy) return; // もう Outlook に作り始めているため、途中ではやめられない
   _pendingMail = null;
   const el = document.getElementById('autoFetchResult');
   if(el) el.innerHTML = '';
@@ -3157,20 +3191,29 @@ function extractOwaItemId(webLink){
 }
 
 async function createDraftMail(btnEl){
-  if(!_pendingMail) return;
+  if(!_pendingMail || _mailBusy) return;
+  // v1.65: 押した瞬間の内容で最後まで作る（途中で検索・再表示しても変わらない）
+  const src = _pendingMail, mail = { ...src }, linkArea = document.getElementById('draftLinkArea'), cancelBtn = document.getElementById('mailCancelBtn');
+  const inputs = ['editMailSubject', 'editMailBody'].map(id => document.getElementById(id)).filter(Boolean), cancelLabel = cancelBtn?.textContent;
+  _mailBusy = true;
+  inputs.forEach(el => { el.disabled = true; });
+  if(cancelBtn){ cancelBtn.disabled = true; cancelBtn.textContent = '作成中…'; }
   const origLabel = btnEl.textContent;
   btnEl.disabled = true; btnEl.textContent = '⏳ メール作成中...';
   // ポップアップブロック回避のため、クリック直後（非同期処理の前）に空タブを先に開いておく
   const mailWin = window.open('', '_blank');
+  let made = false; // 下書きができた
   try {
     // ①Graphで下書き（添付ファイル付き）を作成し、Outlookの下書きフォルダに保存（控え）
-    const draft = await createMailDraft(_pendingMail.to, _pendingMail.cc, _pendingMail.subject, _pendingMail.body, _pendingMail.bytes, _pendingMail.filename);
-    histAdd({ ..._pendingMail.hist, file: _pendingMail.filename, status: HIST_DRAFT },
-      { bytes: _pendingMail.bytes, name: _pendingMail.filename, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); // v1.60: 送信履歴（v1.61: 添付も保存）
+    const draft = await createMailDraft(mail.to, mail.cc, mail.subject, mail.body, mail.bytes, mail.filename);
+    histAdd({ ...mail.hist, file: mail.filename, status: HIST_DRAFT },
+      { bytes: mail.bytes, name: mail.filename, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); // v1.60: 送信履歴（v1.61: 添付も保存）
+    if(_pendingMail === src) _pendingMail = null;
+    made = true;
     // 作成したPOをPC側にも保存（控え）
-    triggerDownload(_pendingMail.bytes, _pendingMail.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    triggerDownload(mail.bytes, mail.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     // YANGMING等：搬出先・搬入先記入済PDF（社内記録用）も同時にPCへ自動保存
-    if(_pendingMail.extra) triggerDownload(_pendingMail.extra.bytes, _pendingMail.extra.filename, _pendingMail.extra.mimeType);
+    if(mail.extra) triggerDownload(mail.extra.bytes, mail.extra.filename, mail.extra.mimeType);
     btnEl.textContent = '✅ メール作成完了（PCにも保存済み）';
     // ②下書きを送信ボタン付きの編集画面で開く
     // webLinkのテナント固有ドメイン(jsmvvmdeeplink等)は使わず、ItemIDだけ取り出してclassicの
@@ -3181,7 +3224,6 @@ async function createDraftMail(btnEl){
       ? `https://outlook.office365.com/mail/deeplink/compose/${encodeURIComponent(itemId)}?ItemID=${encodeURIComponent(itemId)}&exvsurl=1`
       : (draft.webLink || draftsUrl);
     if(mailWin) mailWin.location.href = openUrl;
-    const linkArea = document.getElementById('draftLinkArea');
     if(linkArea){
       linkArea.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--text2);">✅ 添付ファイル付きの下書きを開きました。<br>📌 送信ボタンが見当たらない場合は、右上の <strong>✎（鉛筆）アイコン</strong> をクリックしてください。</div>
           <div style="margin-top:6px;">
@@ -3189,13 +3231,21 @@ async function createDraftMail(btnEl){
             <a class="btn btn-fax" style="margin-left:6px;" href="${draftsUrl}" target="_blank">📁 下書きフォルダを開く</a>
           </div>`;
     }
-    _pendingMail = null;
-    setMiniFlow(5);
+    if(linkArea?.isConnected) setMiniFlow(5);
   } catch(e) {
+    if(made){ // 下書きと記録は済んでいるため、エラーにしない（もう一度作ると二重になる）
+      console.warn('下書きは作成済み。その後の処理に失敗:', e);
+      btnEl.textContent = '✅ メール作成完了（Outlookの下書きを確認してください）';
+      return;
+    }
     if(mailWin) mailWin.close();
     alert('メール作成エラー: ' + e.message);
     btnEl.textContent = origLabel;
     btnEl.disabled = false;
+    inputs.forEach(el => { el.disabled = false; });
+  } finally {
+    _mailBusy = false;
+    if(cancelBtn){ cancelBtn.disabled = false; cancelBtn.textContent = cancelLabel; } // 作成後は箱を閉じるだけ
   }
 }
 
@@ -3309,6 +3359,8 @@ async function searchBkg(){
   const keyword = document.getElementById('bkgInput').value.trim().toUpperCase();
   if(!keyword){ alert('BKG No または Invoice No を入力してください'); return; }
   if(histAskLeave(searchBkg)) return; // v1.62: 送信済みの確認
+  const seq = ++_searchSeq, late = () => seq !== _searchSeq; // v1.65: 後から検索した方だけを表示する
+  poStopClear();
   clearMatch();
   b06PanelClose(); // 前の検索の B-06 パネルは閉じる
   showResult('<div class="loading-box"><div class="spinner"></div>COMPASSを照会中...</div>');
@@ -3321,6 +3373,7 @@ async function searchBkg(){
       `cr49f_cy_open,cr49f_cy_cut,cr49f_etd,crcf9_delivery_location,` +
       `_cr49f_carrier_id_value,_cr49f_region_japan_id_value,_cr49f_region_id_value`
     );
+    if(late()) return;
     if(!bkgData.value || bkgData.value.length === 0){
       await searchB06Only(keyword);
       return;
@@ -3352,6 +3405,7 @@ async function searchBkg(){
       // 本数はB-06ブッキングスケジュールの値を優先する。読めなくてもCOMPASS検索は止めない
       bkg.cr49f_booking_no ? fetchB06Rows(bkg.cr49f_booking_no, false).catch(e => { console.warn('B-06の読み込みに失敗（COMPASSの本数を使用）', e); return []; }) : Promise.resolve([]),
     ]);
+    if(late()) return;
     const podName = podNameRaw === '(未取得)' ? podNameRaw : applyPusanTs(podNameRaw, carrierName);
 
     // 本数：B-06に同じBKGがあり本数が入っていればB-06の値、無ければCOMPASSの合計
@@ -3389,21 +3443,25 @@ async function searchBkg(){
     });
 
   } catch(e) {
+    if(late()) return;
     showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`);
   }
 }
 
 // COMPASSに無いブッキング → B-06 ブッキングスケジュールから探す（BKG No または Invoice No）
 async function searchB06Only(keyword){
+  const seq = _searchSeq;
   showResult('<div class="loading-box"><div class="spinner"></div>COMPASSに無いため、B-06 ブッキングスケジュールを照会中...</div>');
   let rows;
   try {
     rows = await fetchB06Rows(keyword, true);
   } catch(e) {
     console.warn('B-06の読み込みに失敗', e);
+    if(seq !== _searchSeq) return;
     showResult(`<div class="error-box">「${escapeXmlText(keyword)}」はCOMPASSに見つかりませんでした。（B-06 ブッキングスケジュールの照会にも失敗しました: ${escapeXmlText(e.message)}）</div>`);
     return;
   }
+  if(seq !== _searchSeq) return;
   rows = rows.filter(r => !B06_EXCLUDED_APPROVALS.includes(String(r.leenai_approval||'').trim().toUpperCase()));
   if(!rows.length){
     showResult(`<div class="error-box">「${escapeXmlText(keyword)}」はCOMPASS・B-06 どちらにも見つかりませんでした。BKG NoまたはInvoice Noを確認してください。</div>`);
@@ -3432,7 +3490,9 @@ async function searchB06Only(keyword){
 
 function selectB06Candidate(i){
   const r = _b06Candidates[i];
-  if(r) showB06Booking(r);
+  if(!r) return;
+  _searchSeq++; poStopClear();
+  showB06Booking(r);
 }
 
 // B-06 の1行をCOMPASSと同じ形にして結果を表示する（バン詰め場所はB-06に無いため既定値）
@@ -3442,6 +3502,7 @@ function showB06Booking(r){
   const podRaw = normalizeB06Pod(r.leenai_pod);
   const qty = b06Qty(r);
   clearMatch();
+  const seq = _searchSeq;
   renderBkgResult({
     source:       'B06',
     title:        `📋 B-06 ブッキングスケジュールから取得（COMPASS未登録） — ${r.leenai_bkgno || ''}`,
@@ -3461,7 +3522,7 @@ function showB06Booking(r){
     qtyHtml:      null,
     plantAddress: '',
     b06Found:     true
-  }).catch(e => showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`));
+  }).catch(e => { if(seq === _searchSeq) showResult(`<div class="error-box">エラー: ${escapeXmlText(e.message)}</div>`); });
 }
 
 // ── v1.42: B-06 読み取り専用パネル ──
@@ -3586,6 +3647,7 @@ function b06IconClick(btn){
 
 // 検索結果の表示とP/O作成用のlastBkgContext設定（COMPASS・B-06共通）
 async function renderBkgResult(b){
+  const seq = _searchSeq;
   const { carrierName, polName, podName, containerQty } = b;
 
   // ③ ピックアップ希望日計算 (CY OPEN の前1営業日)
@@ -3646,6 +3708,7 @@ async function renderBkgResult(b){
     // PO_WEB EXCELに同じ港・船社のWEB行があれば参考として表示
     if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
       .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    if(seq !== _searchSeq) return; // 読み込んでいる間に次の検索が始まった
     html += webApplyBoxHtml(carrierName, polName, '🌐 引取番号の確認（WEB）');
     setMiniFlow(3);
     for(let i = 3; i <= 5; i++){ const el = document.getElementById('mfStep' + i); if(el){ el.classList.remove('active'); el.classList.add('mf-skip'); } }
@@ -3681,6 +3744,7 @@ async function renderBkgResult(b){
     // カード（メール/FAX）があっても、PO_WEB EXCELに同じ港・船社のWEB行があれば引取番号の確認先として下に表示（①申請 → ②確認）
     if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
       .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    if(seq !== _searchSeq) return; // 読み込んでいる間に次の検索が始まった
     const webCheckBox = webApplyBoxHtml(carrierName, polName, '② 🌐 引取番号の確認（WEB）');
     html += contactBoxHtml(firstCard, webCheckBox ? '① ' : '');
     html += `<div class="edit-box edit-watermark">
@@ -3783,6 +3847,7 @@ async function renderBkgResult(b){
     // ログイン時にPO_WEB EXCELの読込に失敗していた場合（429等）は、ここで読み直す
     if(!_webApply) await loadWebApply().then(() => { delete _spLoadErrors.web; renderWebApply(); })
       .catch(e => { _spLoadErrors.web = e.message; console.error('WEB申請の再読込に失敗', e); });
+    if(seq !== _searchSeq) return; // 読み込んでいる間に次の検索が始まった
     html += webApplyBoxHtml(carrierName, polName) ||
       `<div style="color:var(--warn);font-size:12px;margin-top:4px;">⚠️ ${h(carrierName)} / ${h(polName)} のカードがページ内に見つかりませんでした。PO EXCEL.xlsxを確認してください。</div>`;
     // SharePointのExcelが読めていない場合は「カード無し」で終わらせず、原因（Graphのステータスコード）を表示する
@@ -4410,10 +4475,12 @@ function buildTruckComment(ctx, rows, master, tailRows){
 async function openTruckDialog(btnEl){
   const b = _truckBkg;
   if(!b || !b.bookingId){ alert('COMPASS登録後に依頼できます'); return; }
-  const orig = btnEl.innerHTML;
+  const orig = btnEl.innerHTML, job = { seq: _searchSeq };
+  poStopClear();
   btnEl.disabled = true; btnEl.textContent = '⏳ COMPASS・マスターを読み込み中...';
   try {
     const [master, data] = await Promise.all([loadTruckMaster(), fetchTruckData(b)]);
+    if(poStale(job)) return poStopped(); // 読み込み中に検索が変わった
     if(!master.trucks.length) throw new Error(`${TRUCK_EXCEL_NAME} の ${TRUCK_SHEET_NAME} シートにTRUCK会社が登録されていません`);
     const ctx = { bkgNo: b.bkgNo, invoiceNo: b.invoiceNo, pol: portFromPol(b.polName) || String(b.polName || '').toUpperCase(),
       polName: b.polName, pod: b.podName === '(未取得)' ? '' : b.podName, carrier: b.carrierName, vessel: b.vessel,
@@ -4422,6 +4489,7 @@ async function openTruckDialog(btnEl){
     console.info('TRUCK: COMPASSで使った列', data.cols);
     openTruckDialogWith(ctx, data, master);
   } catch(e) {
+    if(poStale(job)) return poStopped();
     alert('TRUCK ドレージ依頼: ' + e.message);
   } finally {
     btnEl.disabled = false; btnEl.innerHTML = orig;
@@ -5301,9 +5369,10 @@ async function submitTruck(btnEl){
   if(!targets.length){ alert('TRUCK会社を選んでください。'); return; }
   if(histAskLeave(() => submitTruck(btnEl), _truckOutputs)) return; // 前のTRUCKの箱が消えるため
   btnEl.disabled = true; btnEl.textContent = '⏳ PDF作成中...';
-  const outs = [];
+  const outs = [], job = { seq: _searchSeq }; // 作成中に検索が変わったら、ツールに渡さず中止する
   try {
     for(const t of targets){
+      if(poStale(job)) return poStopped();
       const rows = truckRowsFor(t.name);
       const pages = truckCmtUnits(t).map(u => ({ rows: u.rows, packerJp: u.packerJp, comment: st.comments[u.key] || { text: '' } })); // 書式つき（lines）があればそのまま渡す
       const bytes = await generateTruckPdf(st.ctx, pages, t.name);
@@ -5320,6 +5389,10 @@ async function submitTruck(btnEl){
   let helper = null;
   try { const s = await faxHelperFetch('/status'); if(s?.ok && faxHelperAtLeast(s.version, '1.1.0')) helper = s; } catch(e) { helper = null; }
   for(const o of outs){
+    if(poStale(job)){
+      const op = outs.filter(x => x.docId).map(faxLocalName);
+      return poStopped(op.length ? `（${op.join('、')} は開いています。送らない時は確認ウィンドウの「取消」を押してください）` : '');
+    }
     o.recipient = `${st.ctx.bkgNo || ''} ${o.truck}`.trim();
     if(helper){
       try {
@@ -5335,6 +5408,7 @@ async function submitTruck(btnEl){
     histAttach(o, o.histBase); // v1.60: 送信履歴（FAX画面を開いた時に1行）
     if(!o.docId){ triggerDownload(o.bytes, o.filename); o.downloaded = true; }
   }
+  if(poStale(job)) return poStopped(outs.some(o => o.docId) ? `（${outs.filter(x => x.docId).map(faxLocalName).join('、')} は開いています。送らない時は確認ウィンドウの「取消」を押してください）` : '');
   outs.forEach(o => { o.helper = helper; });
   _truckOutputs = outs;
   closeTruckDialog();
@@ -5384,7 +5458,7 @@ window.addEventListener('keypress', truckFaxKeyGuard, true);
 function truckPrintFax(i){
   const o = _truckOutputs[i];
   if(!o) return;
-  o.st = null; o.faxClosed = true;
+  o.st = null; o.again = false; o.faxClosed = true;
   histFaxOpened(o, {}, HIST_PRINT);
   printPdfBytes(o.bytes);
 }
@@ -5730,6 +5804,7 @@ function histFaxOpened(o, ch={}, status=HIST_OPENED){
     if(!o || !o.histBase) return;
     ch = { ...ch, status, sentAt: '' };
     o.closed = false; // キャンセル後にツールの確認ウィンドウから開いた時は、箱をもう一度出す
+    if(o.hist) _histSkip.delete(o.hist.id);
     if(o.hist && o.hist.status !== HIST_SENT){
       if(Object.keys(ch).some(k => o.hist[k] !== ch[k])){ Object.assign(o.hist, ch); histSave(o.hist); }
     } else o.hist = histAdd({ ...o.histBase, ...ch, key: o.histKey, localName: faxLocalName(o) },
@@ -5830,9 +5905,9 @@ function histConfirmSent(){
 }
 
 // ── v1.62: 「送信しました」を押さずに画面を変えようとした時に一度だけ聞く ──
-const _histSkip = new Set(); // 「送信していない」と答えたBKG（もう聞かない）
+const _histSkip = new Set(); // 「送信していない」と答えた行（行ID）。その行のFAX・印刷画面をもう一度開いたら忘れて、また聞く
 let _histLeave = null;       // { rows, go: 答え終わったら続ける動作 }
-const histUnsent = docs => [..._hist.rows.values()].filter(r => r.key && (r.status === HIST_OPENED || r.status === HIST_PRINT) && !_histSkip.has(r.bkg)
+const histUnsent = docs => [..._hist.rows.values()].filter(r => r.key && (r.status === HIST_OPENED || r.status === HIST_PRINT) && !_histSkip.has(r.id)
   && (!docs || docs.some(o => o && o.hist === r)));
 // 聞くことがあれば窓を出して true（呼び出し側はそこで止まり、答え終わると go が呼ばれる）。docs = この動作で消える箱だけを対象にする時
 function histAskLeave(go, docs){
@@ -5861,7 +5936,7 @@ function histLeavePaint(){
 function histLeaveNo(id){
   const r = _hist.rows.get(id);
   if(r && r.status !== HIST_SENT){
-    _histSkip.add(r.bkg);
+    _histSkip.add(r.id);
     r.status = HIST_NOT_SENT; r.sentAt = histNow(); // v1.63: 答えた時刻も残す
     histSave(r);
   }
@@ -5871,7 +5946,8 @@ function histLeaveBack(){ _histLeave = null; const ov = document.getElementById(
 // ページを閉じる・再読み込み：ブラウザの標準の警告（文字は変えられない）。mailto: リンクはページが変わらないので除く
 let _histMailto = 0;
 document.addEventListener('click', ev => { if(ev.target.closest?.('a[href^="mailto:"]')) _histMailto = Date.now(); }, true);
-window.addEventListener('beforeunload', ev => { if(Date.now() - _histMailto > 1000 && histUnsent().length){ ev.preventDefault(); ev.returnValue = ''; } });
+const histPending = () => _hist.busy || _hist.dirty.size > 0 || _hist.uploads.size > 0; // 行・PDFの保存中、または失敗して残っている
+window.addEventListener('beforeunload', ev => { if(Date.now() - _histMailto > 1000 && (histUnsent().length || histPending())){ ev.preventDefault(); ev.returnValue = ''; } });
 
 
 // ── 保存失敗の小さな警告（FAX・メールの画面はそのまま使える） ──
@@ -5904,7 +5980,7 @@ async function histInitLinks(){
 document.addEventListener('click', ev => { const m = document.getElementById('histMenu'); if(m && m.open && !(m.contains(ev.target) && ev.target.closest('summary'))) m.open = false; });
 
 // ── UI helpers ──
-function showResult(html){ const el=document.getElementById('bkgResult'); el.style.display='block'; el.innerHTML=html; }
+function showResult(html){ const el=document.getElementById('bkgResult'); el.style.display='block'; el.innerHTML=html; poStopPaint(); }
 function hideResult(){ document.getElementById('bkgResult').style.display='none'; }
 
 // ── フィルター ──
